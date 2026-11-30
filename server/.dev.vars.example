@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `wrangler dev`.
+# Must match EXPO_PUBLIC_AUTH_TOKEN in the app's .env file.
+AUTH_TOKEN=dev-token-change-me
+
+# Optional: allow any camera ID during local development (default false).
+# ALLOW_ANY_CAMERA_ID=true

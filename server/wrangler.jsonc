@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "farview-signaling",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    // Default camera ID. Override per environment if needed.
+    "CAMERA_ID": "camera-01",
+    // Comma-separated list of camera IDs accepted by this deployment.
+    "CAMERA_IDS": "camera-01,camera-02",
+    // Close a socket that has not sent anything for this long.
+    "HEARTBEAT_TIMEOUT_MS": "30000",
+    // Maximum lifetime of a viewer session (0 disables the limit).
+    "SESSION_MAX_MS": "1800000"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "Room"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Room"]
+    }
+  ]
+}
