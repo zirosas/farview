@@ -25,6 +25,7 @@ import { Icon } from '../src/components/Icon';
 import { StatusPill } from '../src/components/StatusPill';
 import { useBattery } from '../src/hooks/useBattery';
 import { useCameraController } from '../src/hooks/useCameraController';
+import { loadCameraCredentials } from '../src/pairing/device';
 import { useRtcStats } from '../src/hooks/useRtcStats';
 import { useSettings } from '../src/settings';
 import {
@@ -53,7 +54,41 @@ import { sessionState, signalingState } from '../src/utils/uiState';
 export default function CameraScreen() {
   const router = useRouter();
   const { settings } = useSettings();
-  const controller = useCameraController(settings);
+  const [credentials, setCredentials] = useState<
+    Awaited<ReturnType<typeof loadCameraCredentials>> | null
+  >(null);
+
+  useEffect(() => {
+    let mounted = true;
+    loadCameraCredentials()
+      .then((loaded) => {
+        if (!mounted) return;
+        setCredentials(loaded);
+        if (!loaded.token) {
+          router.replace('/camera-pair');
+        }
+      })
+      .catch(() => {
+        if (mounted) router.replace('/camera-pair');
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+
+  const cameraAuth = React.useMemo(
+    () =>
+      credentials?.token
+        ? {
+            cameraId: credentials.cameraId,
+            deviceId: credentials.deviceId,
+            getToken: async () => credentials.token,
+          }
+        : null,
+    [credentials],
+  );
+
+  const controller = useCameraController(settings, cameraAuth);
   const { width, height } = useWindowDimensions();
   const landscape = width >= height;
   const t = forcedDarkTheme;
@@ -277,7 +312,7 @@ export default function CameraScreen() {
                         'The camera could not be started. Retry below.'
                       : controller.signaling === 'error'
                         ? controller.signalingDetail ??
-                          'Check the Worker URL, Camera ID and auth token.'
+                          'Check the signaling URL in Settings.'
                         : 'Capture is off. No video is encoded or transmitted until a viewer connects.'}
                   </Text>
                   {controller.permission === 'denied' ? (
@@ -297,7 +332,7 @@ export default function CameraScreen() {
                     />
                   ) : null}
                   <Text style={[styles.standbyId, { color: colors.textFaint }]}>
-                    Pairing code · {settings.cameraId}
+                    Camera · {credentials?.cameraId ?? '—'}
                   </Text>
                 </View>
               )}

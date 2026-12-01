@@ -43,7 +43,9 @@ The app ships a unified FarView brand (logo, app icon, splash screen, design tok
 
 ### Viewer Mode
 
-- **Device pairing**: cameras pair with a 6-digit code (or QR); approval happens on the camera, sessions are single-use with a 5-minute expiry, codes are rate-limited and stored only as HMAC hashes (see `shared/pairing.ts` and `server/src/pairing.ts`). Paired devices persist in the Durable Object registry, so no re-pairing is needed after restarts. Live view checks the viewer device's pairing before signaling starts.
+- **Accounts**: email + password sign-up, email verification, sign-in, password reset and account deletion, backed by Supabase Auth. Sessions are persisted in the OS keychain and refreshed automatically.
+- **Device pairing**: cameras pair with a 6-digit code (or QR); approval happens on the camera, sessions are single-use with a 5-minute expiry, codes are rate-limited and stored only as hashes (see `shared/pairing.ts`, `supabase/migrations/` and `server/src/pairing.ts`). Pairings and devices live in Supabase PostgreSQL scoped to the account's home, so they survive restarts and reinstalls. Live view checks home membership before signaling starts.
+- **Devices**: every camera and viewer phone registered to the account, with online/offline status, rename and removal. Removing a camera revokes its credentials and closes open streams immediately.
 - Bottom navigation: Home (dashboard), Cameras, Events, Settings.
 - Dashboard with monitoring (Arm / Disarm) status and camera cards.
 - Camera list: paired cameras (with real online/offline status) plus legacy server-allowlist cameras.
@@ -55,24 +57,29 @@ The app ships a unified FarView brand (logo, app icon, splash screen, design tok
 
 ### Pairing API (Worker)
 
+Viewers authenticate with their Supabase access token (`Authorization: Bearer …`). Cameras use the device token issued at first pairing (`fvd_<deviceId>.<secret>`).
+
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | /devices/register | Register a camera/viewer device |
-| POST | /pairing/sessions | Camera creates a pairing session (QR token + 6-digit code) |
-| POST | /pairing/claim | Viewer claims the session by token or code |
-| GET | /pairing/sessions/:id | Poll pairing status |
+| POST | /pairing/open | Unregistered camera opens a session (camera secret) |
+| POST | /pairing/sessions | Registered camera opens a session (device token) |
+| POST | /pairing/claim | Signed-in viewer claims the session by token or code |
+| GET | /pairing/sessions/:id | Poll pairing status (camera or claiming viewer) |
 | POST | /pairing/sessions/:id/approve | Camera approves the viewer |
 | POST | /pairing/sessions/:id/reject | Camera rejects the viewer |
 | DELETE | /pairing/sessions/:id | Cancel the session |
-| GET | /devices | Cameras paired to a viewer device |
-| PATCH | /devices/:id | Rename a camera |
-| DELETE | /device-pairings/:id | Revoke a pairing (access removed immediately) |
+| POST | /devices/register | Register this viewer phone to the account's home |
+| GET | /devices | Devices and cameras in the account's home |
+| PATCH | /devices/:id | Rename a device |
+| DELETE | /devices/:id | Remove a device (revokes access immediately) |
+| DELETE | /account | Delete the signed-in account |
 
 ### Signaling server
 
 - One Durable Object per camera ID.
 - WebSocket Hibernation API and alarm-based sweeps.
-- Fixed-token authentication in the first `hello` message.
+- Supabase access tokens for viewers and device tokens for cameras in the first `hello` message.
+- Home-membership check (`can_view` RPC) before a viewer joins a room; camera sockets must match their device row.
 - Newest connection wins for deterministic reconnect.
 - Viewer request, stop-stream, SDP and ICE relay.
 - Client ping every 8 seconds; server timeout after 30 seconds without traffic.
@@ -102,19 +109,25 @@ FarView/
 │   ├── _layout.tsx              # Providers + root stack
 │   ├── index.tsx                # Welcome / onboarding
 │   ├── mode.tsx                 # Mode selection (Viewer / Camera)
-│   ├── pair.tsx                 # Device pairing (code + verify)
+│   ├── pair.tsx                 # QR deep link + signaling URL setup
 │   ├── camera.tsx               # Camera Mode (standalone, dark)
+│   ├── camera-pair.tsx          # Camera QR/code session + approval
+│   ├── auth/                    # Sign up, sign in, reset, callbacks
 │   └── (viewer)/                # Viewer Mode tab shell
-│       ├── _layout.tsx          # Viewer state + custom tab bar
+│       ├── _layout.tsx          # Auth gate + custom tab bar
 │       ├── home.tsx             # Dashboard (monitor, arm/disarm)
 │       ├── cameras.tsx          # Camera list
 │       ├── live.tsx             # Live camera view + fullscreen
 │       ├── events.tsx           # Security event timeline
+│       ├── devices.tsx          # All devices, rename/remove
+│       ├── account.tsx          # Account settings, deletion
 │       └── settings.tsx         # Settings
 ├── assets/                      # Generated brand assets (icon, splash, logo mark)
 ├── scripts/                     # Asset generators and preview tooling
 ├── src/
+│   ├── auth/                    # Supabase client, session provider
 │   ├── components/              # Shared UI (tokens-aware, incl. icon set)
+│   ├── pairing/                 # Pairing API client, camera credentials, claim flow
 │   ├── state/                   # Viewer-wide state + event timeline
 │   ├── hooks/                   # Controllers, stats, battery, logs
 │   ├── signaling/               # Reconnecting WebSocket client
@@ -123,10 +136,15 @@ FarView/
 │   ├── utils/
 │   └── webrtc/                  # ICE config and camera/viewer sessions
 ├── shared/
-│   └── protocol.ts              # Message types and runtime validation
+│   ├── protocol.ts              # Message types and runtime validation
+│   └── pairing.ts               # Pairing/device protocol + validators
+├── supabase/
+│   └── migrations/              # Tables, RLS, pairing functions
 ├── server/
 │   ├── src/
 │   │   ├── index.ts             # Worker routing
+│   │   ├── pairing.ts           # Device/pairing API (Supabase service role)
+│   │   ├── supabase.ts          # Supabase REST/RPC + JWT verification
 │   │   ├── room.ts              # Room Durable Object
 │   │   └── env.ts
 │   ├── test/signaling.test.ts
@@ -150,7 +168,7 @@ FarView/
 Camera phone                                 Viewer phone
 ┌─────────────────────┐                      ┌─────────────────────┐
 │ Camera Mode         │                      │ Viewer Mode         │
-│ standby / capture    │                      │ camera ID input     │
+│ device token        │                      │ Supabase session    │
 │ RTCPeerConnection   │                      │ RTCPeerConnection   │
 └──────────┬──────────┘                      └──────────┬──────────┘
            │ WebSocket signaling                        │
@@ -161,6 +179,9 @@ Camera phone                                 Viewer phone
                                   │
                      one Durable Object
                         per camera ID
+
+        Accounts, homes, devices, pairing state: Supabase
+        (JWT verification + service-role API in the Worker)
 
            WebRTC media: Camera ═══════════════▶ Viewer
                          direct first, TURN fallback
@@ -185,6 +206,7 @@ The camera is always the offerer. The viewer is always the answerer. A new viewe
 ### For signaling
 
 - A Cloudflare account and Wrangler authentication.
+- A Supabase project (free tier is enough) for Auth + Postgres.
 - A TURN service for realistic 4G/5G → home Wi-Fi testing. STUN alone does not work through every NAT/firewall combination.
 
 ### TURN options
@@ -195,7 +217,33 @@ A temporary “Force relay” switch is available under **ICE / TURN** in Viewer
 
 ---
 
-## 5. Install and configure the app
+## 5. Set up Supabase
+
+1. Create a project at <https://supabase.com/dashboard>.
+2. Open **Project Settings → API** and copy:
+   - **Project URL** → `EXPO_PUBLIC_SUPABASE_URL` (app) and `SUPABASE_URL` (Worker)
+   - **anon public key** → `EXPO_PUBLIC_SUPABASE_ANON_KEY` (app)
+   - **service_role key** → `SUPABASE_SERVICE_ROLE_KEY` (Worker only — never ship it in the app)
+3. Apply the schema. In **SQL Editor**, paste and run
+   [`supabase/migrations/20261201000100_farview_auth_devices.sql`](supabase/migrations/20261201000100_farview_auth_devices.sql).
+   This creates `homes`, `home_members`, `devices`, `pairing_sessions`,
+   `pairing_attempts`, `rate_limits`, the default-home trigger and the
+   service-role RPCs.
+4. In **Authentication → URL Configuration**:
+   - Site URL: `farview://`
+   - Redirect URLs: `farview://auth/callback`, `farview://auth/recovery-callback`
+5. In **Authentication → Providers → Email**:
+   - Enable email + password.
+   - Keep “Confirm email” enabled if you want verification (recommended).
+6. Optionally disable unused providers (Google, Apple, …). FarView only uses
+   email + password.
+
+The app only reads homes/devices through the Worker or RLS-protected tables.
+All pairing mutations run through the Worker with the service role.
+
+---
+
+## 6. Install and configure the app
 
 From the repository root:
 
@@ -208,8 +256,8 @@ Edit `.env`:
 
 ```dotenv
 EXPO_PUBLIC_SIGNALING_URL=https://farview-signaling.<account>.workers.dev
-EXPO_PUBLIC_CAMERA_ID=camera-01
-EXPO_PUBLIC_AUTH_TOKEN=replace-with-a-long-random-token
+EXPO_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 
 EXPO_PUBLIC_STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
 
@@ -221,8 +269,11 @@ EXPO_PUBLIC_FORCE_RELAY=false
 
 Notes:
 
-- `EXPO_PUBLIC_*` values are embedded in the JavaScript bundle and APK.
-- Settings are persisted in AsyncStorage and can also be changed in Viewer Settings (Connection section).
+- `EXPO_PUBLIC_*` values are embedded in the JavaScript bundle and APK. The
+  anon key is public by design; the service role key is not.
+- Sessions and camera device tokens live in the OS keychain (`expo-secure-store`).
+  Non-secret settings live in AsyncStorage.
+- The signaling URL can also be changed in Viewer Settings → Connection.
 - For local Worker development from a phone on the same LAN, use `http://<computer-LAN-IP>:8787`.
 - The Android build permits cleartext HTTP for LAN development. Use HTTPS/WSS for a deployed Worker.
 - Restart the Expo bundler after changing `.env`.
@@ -246,28 +297,38 @@ For a USB-connected phone with Android Studio configured:
 npm run android
 ```
 
-Open FarView on both phones. Enter the same Worker URL and auth token on each device. The Viewer can select a configured Camera ID; the Camera phone must use one of the IDs allowed by the Worker.
+Launch the app:
+
+- **Viewer**: create an account (or sign in), pick Viewer Mode, then add a
+  camera by scanning its QR code or entering the 6-digit code.
+- **Camera**: tap “Use this phone as a camera” (no account needed), show the
+  QR/code, then approve the viewer's request.
+- The chosen mode is remembered, so later launches go straight to it.
 
 ---
 
-## 6. Run the signaling server locally
+## 7. Run the signaling Worker locally
 
-Cloudflare Wrangler is installed in `server/node_modules`; no global installation is required.
+Cloudflare Wrangler is installed in `server/node_modules`; no global
+installation is required.
 
 ```bash
 cd server
 npm install
-cp .dev.vars.example .dev.vars
+cp .env.example .env
 ```
 
-Set `.dev.vars` to match the app:
+Set `server/.env` (Wrangler reads it automatically):
 
 ```dotenv
-AUTH_TOKEN=replace-with-a-long-random-token
-# ALLOW_ANY_CAMERA_ID=true
+SUPABASE_URL=https://<project>.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
+SUPABASE_ANON_KEY=<anon-key>
+# Optional: HS256 projects only
+# SUPABASE_JWT_SECRET=<jwt-secret>
+# Optional: dedicated HMAC key for pairing codes
+# PAIRING_SECRET=<random-64-char-string>
 ```
-
-Leave `ALLOW_ANY_CAMERA_ID` disabled unless you are deliberately testing other IDs. A deployed Worker accepts the IDs listed in `CAMERA_ID` and `CAMERA_IDS` in `wrangler.jsonc`.
 
 Start Wrangler:
 
@@ -275,7 +336,8 @@ Start Wrangler:
 npm run dev
 ```
 
-Wrangler prints a local URL, normally `http://127.0.0.1:8787`. For a phone on the same LAN, enter the computer's LAN IP instead of `127.0.0.1`.
+Wrangler prints a local URL, normally `http://127.0.0.1:8787`. For a phone on
+the same LAN, enter the computer's LAN IP instead of `127.0.0.1`.
 
 Health check:
 
@@ -289,7 +351,9 @@ Expected response shape:
 {
   "ok": true,
   "service": "farview-signaling",
-  "protocol": 1,
+  "protocol": 2,
+  "pairing": true,
+  "auth": "supabase",
   "time": "..."
 }
 ```
@@ -302,11 +366,13 @@ npm run typecheck
 npm test
 ```
 
-The test suite covers authentication, room registration, viewer/camera presence, SDP/ICE relay, stop-stream, ping response, heartbeat timeout, session timeout and newest-connection replacement.
+The tests cover Worker routing, CORS, input validation, pairing protocol
+validators and device-token parsing. Pairing/device integration tests require
+a configured Supabase project and run against a deployment.
 
 ---
 
-## 7. Deploy to Cloudflare
+## 8. Deploy to Cloudflare
 
 1. Authenticate Wrangler:
 
@@ -315,14 +381,19 @@ The test suite covers authentication, room registration, viewer/camera presence,
    npx wrangler login
    ```
 
-2. Confirm the Worker name, camera ID and limits in `server/wrangler.jsonc`.
-3. Set the authentication secret:
+2. Confirm the Worker name and limits in `server/wrangler.jsonc`.
+3. Set the Worker secrets:
 
    ```bash
-   npx wrangler secret put AUTH_TOKEN
+   npx wrangler secret put SUPABASE_URL
+   npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+   npx wrangler secret put SUPABASE_ANON_KEY
+   # Optional (recommended) dedicated pairing-code key:
+   npx wrangler secret put PAIRING_SECRET
    ```
 
-   Use the same value as `EXPO_PUBLIC_AUTH_TOKEN` in the app. Do not use the example token for a shared test.
+   `SUPABASE_SERVICE_ROLE_KEY` is only stored in the Worker. Never put it in
+   `.env` at the repository root or in the app bundle.
 
 4. Deploy:
 
@@ -332,28 +403,22 @@ The test suite covers authentication, room registration, viewer/camera presence,
 
 5. Copy the deployed `https://...workers.dev` URL into the app.
 
-The Durable Object migration is already declared in `wrangler.jsonc`. The first deployment creates the `Room` SQLite-backed Durable Object class.
-
 ### Optional environment overrides
 
 In `server/wrangler.jsonc`:
 
 ```jsonc
 "vars": {
-  "CAMERA_ID": "camera-01",
-  "CAMERA_IDS": "camera-01,camera-02",
   "HEARTBEAT_TIMEOUT_MS": "30000",
   "SESSION_MAX_MS": "1800000"
 }
 ```
 
-`CAMERA_ID` is kept for backwards compatibility. `CAMERA_IDS` is a comma-separated allowlist of camera IDs. The Viewer fetches this list from the authenticated `/cameras` endpoint.
-
 `SESSION_MAX_MS = 0` disables the viewer session limit. The default is 30 minutes.
 
 ---
 
-## 8. Configure STUN/TURN
+## 9. Configure STUN/TURN
 
 The defaults use Google's public STUN servers. TURN credentials are provider-specific.
 
@@ -384,7 +449,7 @@ If direct fails and no TURN server is configured, the app will retry but cannot 
 
 ---
 
-## 9. Build an Android development APK
+## 10. Build an Android development APK
 
 ### Prerequisites
 
@@ -459,21 +524,28 @@ Common TypeScript code is cross-platform and iOS camera usage text is configured
 
 ---
 
-## 10. Two-phone smoke test
+## 11. Two-phone smoke test
 
-1. Deploy or start the signaling server.
+1. Deploy or start the signaling Worker and apply the Supabase migration.
 2. Configure a TURN server on both phones.
-3. Open **Camera** on phone A and confirm **Signaling online / Standby**.
-4. Confirm there is no camera preview while no viewer is present.
-5. Open **Viewer** on phone B and enter the same Camera ID.
-6. Select **Connect**.
-7. Confirm the camera preview appears only after the viewer joins.
-8. Confirm the viewer receives live video and Diagnostics shows a connected ICE state.
-9. Record the direct/relay path, connection time, bitrate, FPS and RTT.
-10. Select **Disconnect** on the viewer.
-11. Confirm the camera immediately returns to Standby and stops capture.
-12. Reconnect from cellular data and repeat.
-13. Enable **Force relay**, reconnect, and confirm the path changes to relay.
+3. On phone B, create an account, confirm the email, sign in and choose
+   Viewer Mode.
+4. On phone A, choose “Use this phone as a camera” and leave the pairing
+   screen open.
+5. On phone B, add a camera by scanning phone A's QR (or entering the
+   6-digit code) and approve the request on phone A.
+6. Confirm phone A enters Camera Mode and shows **Signaling online /
+   Standby** with no preview while no viewer is present.
+7. On phone B, open the camera and select **Connect**.
+8. Confirm the camera preview appears only after the viewer joins.
+9. Confirm the viewer receives live video and Diagnostics shows a connected ICE state.
+10. Record the direct/relay path, connection time, bitrate, FPS and RTT.
+11. Select **Disconnect** on the viewer.
+12. Confirm the camera immediately returns to Standby and stops capture.
+13. Restart both apps and confirm the pairing and account session persist.
+14. Reconnect from cellular data and repeat.
+15. Enable **Force relay**, reconnect, and confirm the path changes to relay.
+16. Remove the camera in Devices and confirm live access is revoked.
 
 Use the Share action in Diagnostics to export logs for a failed case.
 
@@ -481,7 +553,7 @@ The full matrix and pass criteria are in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md
 
 ---
 
-## 11. Operational behavior
+## 12. Operational behavior
 
 ### On-demand capture
 
@@ -509,18 +581,20 @@ The full matrix and pass criteria are in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md
 
 ---
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 ### “Signaling error” or repeated reconnect
 
 - Check the Worker URL, including `https://` or a LAN `http://` URL.
-- Check that Camera ID and token exactly match the Worker configuration.
+- Confirm the Worker has `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set.
 - Confirm the camera phone can reach the Worker.
+- If viewers are rejected, sign out and back in to refresh the session.
 - For local development, do not use `localhost` or `127.0.0.1` on the phone.
 - Check Cloudflare Worker logs.
 
 ### Camera remains in Standby
 
+- Confirm the camera belongs to the signed-in account's home (Devices screen).
 - Confirm the viewer is in the same room and the server reports the camera online.
 - Confirm camera permission is granted.
 - Check the camera log for `getUserMedia` or encoder errors.
@@ -544,23 +618,41 @@ Set `ANDROID_HOME` and `ANDROID_SDK_ROOT`, accept SDK licenses, and install the 
 
 ---
 
-## 13. Security & privacy
+## 14. Security & privacy
 
-FarView uses a shared-token security model. Review these properties before deploying it:
+FarView uses Supabase accounts plus device-scoped camera credentials:
 
-- A shared token is embedded in the client and validated during signaling.
-- Media is not recorded or stored.
-- Signaling state is ephemeral.
-- Diagnostics stay on-device unless shared manually.
+- Viewers sign in with Supabase Auth; access tokens are short-lived and
+  refreshed automatically. Sessions live in the OS keychain.
+- Camera phones never sign in. They receive a device token at first pairing
+  (`fvd_<deviceId>.<secret>`); only the SHA-256 hash of the secret is stored
+  server-side. Removing the camera invalidates it immediately.
+- Pairing codes are single-use, expire after 5 minutes, are rate-limited and
+  are stored only as HMAC hashes. Camera sessions require approval on the
+  camera phone.
+- Row Level Security restricts reads to homes the signed-in user belongs to.
+  All pairing mutations run in the Worker with the service role.
+- The Worker verifies membership and the viewer's registered device ID before
+  a viewer joins a room. Removed viewer IDs cannot register again, and open
+  viewer sockets are closed on removal. Camera tokens are checked before a
+  camera joins; revoked cameras cannot reconnect.
+- Media is never uploaded. Video, audio, snapshots, recordings and device
+  settings stay local; only account, home, device, pairing and connection
+  state is stored in the cloud.
+- Android backup is disabled (`allowBackup: false`) so local media and
+  credentials are excluded from OS cloud backup.
+- Signaling state is ephemeral; diagnostics stay on-device unless shared.
 - TURN relays encrypted media only when direct WebRTC is unavailable.
-- The Android build permits cleartext traffic; use HTTPS/WSS outside LAN development.
-- Do not commit `.env`, `.dev.vars`, tokens, TURN credentials, private endpoints, or device logs.
+- The Android build permits cleartext traffic for LAN development; use
+  HTTPS/WSS outside LAN development.
+- Do not commit `.env`, `server/.env`, `.dev.vars`, service role keys, TURN
+  credentials, private endpoints, or device logs.
 
-## 14. Known limitations
+## 15. Known limitations
 
-- A small camera-ID allowlist and one viewer at a time per camera.
-- Shared fixed token embedded in the client.
-- No user accounts, database, QR pairing, recording, push or multi-viewer support.
+- One home per account and no family sharing UI.
+- One viewer at a time per camera.
+- No recording, push notifications, cloud events or AI detection.
 - No foreground service; background/screen-off behavior requires device testing.
 - Device-level encoder behavior, thermal throttling and battery drain vary by handset.
 - Physical two-phone Wi-Fi/4G validation has not been completed.

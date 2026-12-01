@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAuth } from '../../src/auth/AuthProvider';
 import { Button } from '../../src/components/Button';
 import { Icon } from '../../src/components/Icon';
 import { StatusPill, type StatusTone } from '../../src/components/StatusPill';
@@ -21,6 +22,7 @@ import { formatLastSeen, sessionState, signalingState } from '../../src/utils/ui
 export default function HomeScreen() {
   const router = useRouter();
   const { settings } = useSettings();
+  const { session: authSession } = useAuth();
   const { controller, events, lastSeenAt } = useViewer();
   const { cameras: pairedCameras } = useDevices();
   const { colors } = useTheme();
@@ -54,7 +56,7 @@ export default function HomeScreen() {
   const pairedTarget = pairedCameras[0]?.cameraId ?? null;
   const canArm = Boolean(
     settings.signalingUrl.trim() &&
-      settings.token.trim() &&
+      authSession &&
       pairedTarget?.trim(),
   );
 

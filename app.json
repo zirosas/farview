@@ -16,6 +16,7 @@
     "android": {
       "package": "com.farview.poc",
       "versionCode": 1,
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#00D2C4"
@@ -70,7 +71,8 @@
         {
           "initialOrientation": "PORTRAIT"
         }
-      ]
+      ],
+      "expo-secure-store"
     ]
   }
 }

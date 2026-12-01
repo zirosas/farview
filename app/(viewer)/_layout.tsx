@@ -1,8 +1,9 @@
-import { Slot, usePathname, useRouter } from 'expo-router';
+import { Redirect, Slot, usePathname, useRouter } from 'expo-router';
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useAuth } from '../../src/auth/AuthProvider';
 import { Icon, type IconName } from '../../src/components/Icon';
 import { useTheme, spacing } from '../../src/theme';
 
@@ -26,8 +27,25 @@ const TABS: Array<{
 
 export default function ViewerLayout() {
   const pathname = usePathname();
+  const { ready, session } = useAuth();
+  const { colors } = useTheme();
   // The live view is a focused screen: no tab bar.
-  const showTabs = !pathname.startsWith('/live');
+  const showTabs =
+    !pathname.startsWith('/live') &&
+    !pathname.startsWith('/devices') &&
+    !pathname.startsWith('/account');
+
+  if (!ready) {
+    return (
+      <View style={[styles.flex, styles.center, { backgroundColor: colors.bg }]}>
+        <ActivityIndicator color={colors.primary} size="large" />
+      </View>
+    );
+  }
+
+  if (!session) {
+    return <Redirect href={'/auth/sign-in' as never} />;
+  }
 
   return (
     <View style={styles.flex}>
@@ -89,6 +107,10 @@ function TabBar() {
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabBar: {
     flexDirection: 'row',

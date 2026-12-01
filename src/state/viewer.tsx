@@ -72,12 +72,14 @@ function makeEvent(
 
 export function ViewerProvider({
   settings,
+  getAccessToken,
   children,
 }: {
   settings: AppSettings;
+  getAccessToken: () => Promise<string | null>;
   children: React.ReactNode;
 }) {
-  const controller = useViewerController(settings);
+  const controller = useViewerController(settings, getAccessToken);
 
   const [events, setEvents] = useState<SecurityEvent[]>([]);
   const [lastSeenAt, setLastSeenAt] = useState<number | null>(null);

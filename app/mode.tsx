@@ -2,37 +2,39 @@ import { useRouter } from 'expo-router';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { useAuth } from '../src/auth/AuthProvider';
 import { Icon } from '../src/components/Icon';
 import { Screen } from '../src/components/Screen';
 import { useSettings } from '../src/settings';
 import { useTheme, radius, spacing } from '../src/theme';
-import { isValidSignalingUrl } from '../src/utils/signalingUrl';
 
 /**
- * Mode selection: Viewer Mode (watch cameras) or Camera Mode (this phone
- * acts as a camera). Unconfigured setups are routed to pairing first.
+ * Mode selection: Viewer Mode (watch your cameras) or Camera Mode (this
+ * phone acts as a camera). The choice is persisted, so later launches skip
+ * this screen. Camera Mode works without an account.
  */
 export default function ModeScreen() {
   const router = useRouter();
-  const { colors, radius: r } = useTheme();
-  const { settings } = useSettings();
+  const { colors } = useTheme();
+  const { settings, update } = useSettings();
+  const { session } = useAuth();
 
-  const configured =
-    isValidSignalingUrl(settings.signalingUrl) &&
-    settings.token.trim().length > 0 &&
-    settings.cameraId.trim().length > 0;
+  const openViewer = () => {
+    update({ mode: 'viewer' });
+    if (session) {
+      router.replace('/home');
+    } else {
+      router.push('/auth/sign-in' as never);
+    }
+  };
 
-  const open = (path: string) => {
-    if (path === '/camera' && !settings.cameraDeviceId.trim() && configured) {
-      // Camera devices pair first (QR / pairing code) to get a room id.
-      router.push('/camera-pair' as never);
-      return;
+  const openCamera = () => {
+    update({ mode: 'camera' });
+    if (settings.cameraDeviceId.trim()) {
+      router.replace('/camera');
+    } else {
+      router.replace('/camera-pair');
     }
-    if (configured) {
-      router.push(path as never);
-      return;
-    }
-    router.push({ pathname: '/pair', params: { redirect: path } } as never);
   };
 
   const modes = [
@@ -40,15 +42,15 @@ export default function ModeScreen() {
       icon: 'eye' as const,
       title: 'Viewer Mode',
       body: 'Watch your cameras live, review what happened and stay in control.',
-      cta: 'Open viewer',
-      onPress: () => open('/home'),
+      cta: session ? 'Open viewer' : 'Sign in to view',
+      onPress: openViewer,
     },
     {
       icon: 'camera' as const,
       title: 'Camera Mode',
       body: 'Turn this phone into a camera. It only captures while someone is watching.',
       cta: 'Open camera',
-      onPress: () => open('/camera'),
+      onPress: openCamera,
     },
   ];
 

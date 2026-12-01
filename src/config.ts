@@ -29,11 +29,16 @@ export const DEFAULT_STUN_URLS =
 export const DEFAULT_SIGNALING_URL =
   process.env.EXPO_PUBLIC_SIGNALING_URL?.trim() ?? '';
 
-export const DEFAULT_CAMERA_ID =
-  process.env.EXPO_PUBLIC_CAMERA_ID?.trim() || 'camera-01';
+/** Supabase project (public values only). */
+export const SUPABASE_URL =
+  process.env.EXPO_PUBLIC_SUPABASE_URL?.trim() ?? '';
 
-export const DEFAULT_AUTH_TOKEN =
-  process.env.EXPO_PUBLIC_AUTH_TOKEN?.trim() ?? '';
+export const SUPABASE_ANON_KEY =
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
+
+export const SUPABASE_CONFIGURED = Boolean(
+  SUPABASE_URL && SUPABASE_ANON_KEY,
+);
 
 export const DEFAULT_STUN_FROM_ENV =
   process.env.EXPO_PUBLIC_STUN_URLS?.trim() || DEFAULT_STUN_URLS;

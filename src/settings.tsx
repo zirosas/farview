@@ -9,8 +9,6 @@ import React, {
 } from 'react';
 
 import {
-  DEFAULT_AUTH_TOKEN,
-  DEFAULT_CAMERA_ID,
   DEFAULT_FORCE_RELAY,
   DEFAULT_SIGNALING_URL,
   DEFAULT_STUN_FROM_ENV,
@@ -22,10 +20,12 @@ import { loadDeviceIdentity } from './pairing/device';
 
 const STORAGE_KEY = 'farview.settings.v1';
 
+export type AppMode = '' | 'viewer' | 'camera';
+
 export interface AppSettings {
   signalingUrl: string;
+  /** Signalling room id assigned to this phone when it acts as a camera. */
   cameraId: string;
-  token: string;
   stunUrls: string;
   turnUrl: string;
   turnUsername: string;
@@ -37,12 +37,13 @@ export interface AppSettings {
   deviceName: string;
   /** Camera device id after camera-side pairing. */
   cameraDeviceId: string;
+  /** Last selected mode; skips the chooser on later launches. */
+  mode: AppMode;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   signalingUrl: DEFAULT_SIGNALING_URL,
-  cameraId: DEFAULT_CAMERA_ID,
-  token: DEFAULT_AUTH_TOKEN,
+  cameraId: '',
   stunUrls: DEFAULT_STUN_FROM_ENV,
   turnUrl: DEFAULT_TURN_URL,
   turnUsername: DEFAULT_TURN_USERNAME,
@@ -51,6 +52,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deviceId: '',
   deviceName: '',
   cameraDeviceId: '',
+  mode: '',
 };
 
 interface SettingsContextValue {
@@ -72,7 +74,6 @@ function sanitize(value: unknown): AppSettings {
   return {
     signalingUrl: asString(raw.signalingUrl, DEFAULT_SETTINGS.signalingUrl),
     cameraId: asString(raw.cameraId, DEFAULT_SETTINGS.cameraId),
-    token: asString(raw.token, DEFAULT_SETTINGS.token),
     stunUrls: asString(raw.stunUrls, DEFAULT_SETTINGS.stunUrls),
     turnUrl: asString(raw.turnUrl, DEFAULT_SETTINGS.turnUrl),
     turnUsername: asString(raw.turnUsername, DEFAULT_SETTINGS.turnUsername),
@@ -87,6 +88,10 @@ function sanitize(value: unknown): AppSettings {
     deviceId: asString(raw.deviceId, ''),
     deviceName: asString(raw.deviceName, ''),
     cameraDeviceId: asString(raw.cameraDeviceId, ''),
+    mode:
+      raw.mode === 'viewer' || raw.mode === 'camera'
+        ? raw.mode
+        : '',
   };
 }
 
@@ -158,8 +163,20 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const reset = useCallback(() => {
-    setSettings(DEFAULT_SETTINGS);
-    persist(DEFAULT_SETTINGS);
+    // "Clear local data" must not orphan this phone's identity or its saved
+    // mode; only connection/media preferences and events are cleared.
+    setSettings((previous) => {
+      const next: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        deviceId: previous.deviceId,
+        deviceName: previous.deviceName,
+        mode: previous.mode,
+        cameraDeviceId: previous.cameraDeviceId,
+        cameraId: previous.cameraId,
+      };
+      persist(next);
+      return next;
+    });
   }, [persist]);
 
   const value = useMemo<SettingsContextValue>(

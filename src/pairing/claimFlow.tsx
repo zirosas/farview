@@ -6,6 +6,7 @@ import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { StatusPill } from '../components/StatusPill';
 import { Card, StateBlock } from '../components/ui';
+import { useAuth } from '../auth/AuthProvider';
 import { PairingApiError, createPairingClient } from '../pairing/api';
 import { useDevices } from '../state/devices';
 import { useSettings } from '../settings';
@@ -17,7 +18,7 @@ import { radius, spacing, useTheme } from '../theme';
  * opened from a QR scanner.
  *
  * Stages: input/validating → pending-approval (camera must approve) →
- * naming → done. Errors always state the cause and the next action.
+ * naming → done. The claim is authenticated with the signed-in account.
  */
 
 type Stage = 'input' | 'validating' | 'pending-approval' | 'naming' | 'done';
@@ -36,6 +37,7 @@ export function PairingClaimFlow({
   const router = useRouter();
   const { colors } = useTheme();
   const { settings } = useSettings();
+  const { getAccessToken } = useAuth();
   const { identity, refresh, setCameraName } = useDevices();
 
   const [stage, setStage] = useState<Stage>('input');
@@ -46,6 +48,18 @@ export function PairingClaimFlow({
   const cameraIdRef = useRef<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedTokenRef = useRef<string | null>(null);
+
+  const getTokenRef = useRef(getAccessToken);
+  getTokenRef.current = getAccessToken;
+
+  const makeClient = useCallback(
+    () =>
+      createPairingClient({
+        signalingUrl: settings.signalingUrl,
+        getToken: () => getTokenRef.current(),
+      }),
+    [settings.signalingUrl],
+  );
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -73,8 +87,12 @@ export function PairingClaimFlow({
           return 'Too many attempts. Wait a moment and try again.';
         case 'already-claimed':
           return 'Another viewer is already pairing with this camera.';
+        case 'forbidden':
+          return 'This camera belongs to another home.';
+        case 'no-home':
+          return 'Your account is still being set up. Try again in a moment.';
         case 'unauthorized':
-          return 'The server rejected the request. Check the connection setup.';
+          return 'Your session expired. Sign in again and retry.';
         case 'invalid-request':
           return mode === 'code'
             ? 'Enter the 6-digit pairing code.'
@@ -97,6 +115,7 @@ export function PairingClaimFlow({
             const view = await client.getSession(sessionId);
             if (view.status === 'paired') {
               stopPolling();
+              cameraIdRef.current = view.cameraId;
               setStage('naming');
             } else if (view.status === 'rejected') {
               stopPolling();
@@ -115,19 +134,16 @@ export function PairingClaimFlow({
   );
 
   const start = useCallback(async () => {
-    if (!identity) return;
-    const client = createPairingClient({
-      signalingUrl: settings.signalingUrl,
-      token: settings.token,
-    });
+    const client = makeClient();
     setStage('validating');
     setError(null);
     Keyboard.dismiss();
 
+    const viewerName = identity?.name || 'Viewer';
     const claimPayload =
       mode === 'token'
-        ? { token, viewerDeviceId: identity.deviceId, viewerName: identity.name }
-        : { code: digits.join(''), viewerDeviceId: identity.deviceId, viewerName: identity.name };
+        ? { token, viewerName }
+        : { code: digits.join(''), viewerName };
 
     try {
       const result = await client.claimSession(claimPayload);
@@ -138,61 +154,44 @@ export function PairingClaimFlow({
     } catch (caught) {
       fail(mapClaimError(caught));
     }
-  }, [
-    digits,
-    fail,
-    identity,
-    mapClaimError,
-    mode,
-    settings.signalingUrl,
-    settings.token,
-    startPolling,
-    token,
-  ]);
+  }, [digits, fail, identity?.name, makeClient, mapClaimError, mode, startPolling, token]);
 
   // Deep-link mode starts automatically, and re-starts when a NEW token
   // arrives (e.g. the user rescans a fresh QR while this screen is open).
   useEffect(() => {
-    if (mode !== 'token' || !identity) return;
+    if (mode !== 'token') return;
     if (!token || startedTokenRef.current === token) return;
     startedTokenRef.current = token;
     sessionRef.current = null;
     stopPolling();
     setStage('validating');
     void start();
-  }, [identity, mode, start, stopPolling, token]);
+  }, [mode, start, stopPolling, token]);
 
   const cancel = useCallback(() => {
     stopPolling();
     const sessionId = sessionRef.current;
     sessionRef.current = null;
     if (sessionId) {
-      const client = createPairingClient({
-        signalingUrl: settings.signalingUrl,
-        token: settings.token,
-      });
-      void client.cancelSession(sessionId).catch(() => {});
+      void makeClient().cancelSession(sessionId).catch(() => {});
     }
     setStage('input');
     setDigits(Array(6).fill(''));
     setError(null);
-  }, [settings.signalingUrl, settings.token, stopPolling]);
+  }, [makeClient, stopPolling]);
 
   const saveName = useCallback(() => {
     const cameraId = cameraIdRef.current;
     if (!cameraId) return;
-    const name = cameraNameDraft.trim() || cameraId;
+    const name = cameraNameDraft.trim() || 'Camera';
     setCameraName(cameraId, name);
     void (async () => {
       try {
-        const client = createPairingClient({
-          signalingUrl: settings.signalingUrl,
-          token: settings.token,
-        });
-        const list = await client.listPairedCameras(identity?.deviceId ?? '');
-        const match = list.find((camera) => camera.cameraId === cameraId);
+        const client = makeClient();
+        const list = await client.listDevices(identity?.deviceId);
+        const match = list.cameras.find((camera) => camera.cameraId === cameraId);
         if (match) {
-          await client.renameDevice(match.cameraDeviceId, name);
+          await client.renameDevice(match.pairingId, name);
         }
       } catch {
         // Rename is best-effort; the local name still applies.
@@ -200,7 +199,7 @@ export function PairingClaimFlow({
       refresh();
       setStage('done');
     })();
-  }, [cameraNameDraft, identity?.deviceId, refresh, setCameraName, settings.signalingUrl, settings.token]);
+  }, [cameraNameDraft, identity?.deviceId, makeClient, refresh, setCameraName]);
 
   const headerPill =
     stage === 'validating' ? (

@@ -2,20 +2,21 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { useAuth } from '../src/auth/AuthProvider';
 import { Button } from '../src/components/Button';
-import { Field, TextButton } from '../src/components/Field';
+import { Field } from '../src/components/Field';
 import { Icon } from '../src/components/Icon';
 import { Screen } from '../src/components/Screen';
 import { StatusPill } from '../src/components/StatusPill';
+import { PairingClaimFlow } from '../src/pairing/claimFlow';
 import { useSettings } from '../src/settings';
 import { useTheme, radius, spacing } from '../src/theme';
 import { buildHttpUrl, isValidSignalingUrl } from '../src/utils/signalingUrl';
 
 /**
- * Connection setup. Phone-to-phone camera pairing happens through the
- * pairing flow (QR / 6-digit code); this screen configures the signaling
- * deployment itself (Worker URL + shared auth token) and verifies the
- * connection against the server.
+ * Deep-link entry point for QR pairing (`farview://pair?token=…`) and the
+ * connection setup screen (signaling Worker URL). Accounts handle
+ * authentication; there is no shared token to configure any more.
  */
 
 type VerifyStatus = 'idle' | 'verifying' | 'success' | 'error';
@@ -23,7 +24,7 @@ type VerifyStatus = 'idle' | 'verifying' | 'success' | 'error';
 export default function PairScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ token?: string; redirect?: string }>();
-  const { settings, update } = useSettings();
+  const { session } = useAuth();
   const { colors } = useTheme();
 
   const deepLinkToken =
@@ -31,108 +32,82 @@ export default function PairScreen() {
       ? params.token.trim()
       : undefined;
 
-  const connectionConfigured =
-    isValidSignalingUrl(settings.signalingUrl) && settings.token.trim().length > 0;
-
-  if (deepLinkToken && connectionConfigured) {
+  if (deepLinkToken) {
+    if (!session) {
+      return (
+        <Screen
+          title="Pair camera"
+          eyebrow="FarView · Viewer"
+          onBack={() => router.back()}
+        >
+          <View style={[styles.warnCard, { backgroundColor: colors.warnSoft }]}>
+            <Icon name="shield" size={15} color={colors.warn} />
+            <Text style={[styles.infoText, { color: colors.warn }]}>
+              Sign in to your FarView account before pairing a camera. The
+              camera will be added to your account.
+            </Text>
+          </View>
+          <Button
+            title="Sign in"
+            onPress={() =>
+              router.push({
+                pathname: '/auth/sign-in',
+                params: { next: `/pair?token=${deepLinkToken}` },
+              } as never)
+            }
+          />
+          <Button
+            title="Create an account"
+            variant="secondary"
+            onPress={() =>
+              router.push({
+                pathname: '/auth/sign-up',
+                params: { next: `/pair?token=${deepLinkToken}` },
+              } as never)
+            }
+          />
+        </Screen>
+      );
+    }
     return (
       <Screen
         title="Pair camera"
         eyebrow="FarView · Viewer"
         onBack={() => router.back()}
       >
-        <PairingNotice />
+        <PairingClaimFlow mode="token" token={deepLinkToken} />
       </Screen>
     );
   }
 
-  return (
-    <ConnectionSetupScreen
-      params={params}
-      settings={settings}
-      update={update}
-      colors={colors}
-    />
-  );
+  return <ConnectionSetupScreen />;
 }
 
-/**
- * Deep link landed but the connection is not configured yet. Pairing itself
- * lives in the Add Camera flow — show guidance instead of a dead end.
- */
-function PairingNotice() {
+function ConnectionSetupScreen() {
   const router = useRouter();
+  const { settings, update } = useSettings();
   const { colors } = useTheme();
-  return (
-    <>
-      <View style={[styles.warnCard, { backgroundColor: colors.warnSoft }]}>
-        <Icon name="alert" size={15} color={colors.warn} />
-        <Text style={[styles.infoText, { color: colors.warn }]}>
-          The connection setup (Worker URL and auth token) must be completed
-          before this pairing link can be used. Once configured, rescan the
-          QR code.
-        </Text>
-      </View>
-      <Button title="Go to setup" onPress={() => router.back()} />
-    </>
-  );
-}
-
-function ConnectionSetupScreen({
-  params,
-  settings,
-  update,
-  colors,
-}: {
-  params: { redirect?: string };
-  settings: ReturnType<typeof useSettings>['settings'];
-  update: ReturnType<typeof useSettings>['update'];
-  colors: ReturnType<typeof useTheme>['colors'];
-}) {
-  const router = useRouter();
 
   const [workerUrl, setWorkerUrl] = useState(settings.signalingUrl);
-  const [token, setToken] = useState(settings.token);
-  const [showToken, setShowToken] = useState(false);
   const [status, setStatus] = useState<VerifyStatus>('idle');
   const [error, setError] = useState<string | null>(null);
 
   const finish = () => {
-    update({
-      signalingUrl: workerUrl.trim(),
-      token: token.trim(),
-    });
-    if (params.redirect && typeof params.redirect === 'string') {
-      router.replace(params.redirect as never);
-    } else {
-      router.back();
-    }
+    update({ signalingUrl: workerUrl.trim() });
+    router.back();
   };
 
   const verify = async () => {
     const url = workerUrl.trim();
-    const shared = token.trim();
-
     if (!isValidSignalingUrl(url)) {
       setStatus('error');
       setError('Enter a valid Worker URL (https://… or http://… for LAN dev).');
       return;
     }
-    if (!shared) {
-      setStatus('error');
-      setError('Enter the shared auth token.');
-      return;
-    }
-
     setStatus('verifying');
     setError(null);
     try {
-      const response = await fetch(buildHttpUrl(url, '/cameras'), {
-        headers: { Authorization: `Bearer ${shared}` },
-      });
-      if (response.status === 401 || response.status === 403) {
-        throw new Error('The auth token was rejected. Check and try again.');
-      }
+      const response = await fetch(buildHttpUrl(url, '/health'));
       if (!response.ok) {
         throw new Error(`Signaling server responded with HTTP ${response.status}.`);
       }
@@ -164,9 +139,9 @@ function ConnectionSetupScreen({
       <View style={[styles.infoCard, { backgroundColor: colors.panel }]}>
         <Icon name="info" size={16} color={colors.primary} />
         <Text style={[styles.infoText, { color: colors.textMuted }]}>
-          Phone-to-phone cameras are added through pairing (QR / 6-digit code)
-          from the Cameras tab. This screen sets the signaling server both
-          devices use.
+          FarView uses a Cloudflare Worker for WebRTC signaling and Supabase for
+          accounts. Accounts authenticate with email and password — no shared
+          token is stored on the device.
         </Text>
       </View>
 
@@ -182,24 +157,6 @@ function ConnectionSetupScreen({
         hint="Use http://<LAN-IP>:8787 when running `wrangler dev`."
         error={status === 'error'}
       />
-      <Field
-        label="Auth token"
-        value={token}
-        onChangeText={(value) => {
-          setToken(value);
-          setStatus('idle');
-        }}
-        placeholder="shared auth token"
-        secureTextEntry={!showToken}
-        error={status === 'error'}
-        accessory={
-          <TextButton
-            title={showToken ? 'Hide' : 'Show'}
-            onPress={() => setShowToken((value) => !value)}
-          />
-        }
-        hint="Stored on-device. Never uploaded."
-      />
 
       {status === 'error' && error ? (
         <View style={[styles.errorRow, { backgroundColor: colors.dangerSoft }]}>
@@ -212,7 +169,7 @@ function ConnectionSetupScreen({
         <View style={[styles.successRow, { backgroundColor: colors.okSoft }]}>
           <Icon name="check" size={15} color={colors.ok} />
           <Text style={[styles.successText, { color: colors.ok }]}>
-            Connection verified. Ready to pair cameras.
+            Connection verified.
           </Text>
         </View>
       ) : null}
@@ -228,16 +185,6 @@ function ConnectionSetupScreen({
             disabled={status === 'verifying'}
           />
         )}
-        {status === 'error' ? (
-          <Button
-            title="Retry"
-            variant="secondary"
-            onPress={() => {
-              setStatus('idle');
-              setError(null);
-            }}
-          />
-        ) : null}
       </View>
     </Screen>
   );

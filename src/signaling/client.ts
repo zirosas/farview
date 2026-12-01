@@ -23,7 +23,11 @@ export interface SignalingClientOptions {
   baseUrl: string;
   role: Role;
   cameraId: string;
-  token: string;
+  /**
+   * Resolves the credential sent in `hello`. Viewers return their Supabase
+   * access token (refreshed on demand); cameras return their device token.
+   */
+  getToken: () => Promise<string | null>;
   clientId: string;
   /** Stable device id, required for pairing-enforced rooms. */
   deviceId?: string;
@@ -168,20 +172,34 @@ export class SignalingClient {
       this.lastFrameAt = Date.now();
       this.setStatus('authenticating', this.wsUrl);
       this.options.onLog('info', 'WebSocket open, sending hello');
-      this.rawSend({
-        type: 'hello',
-        protocol: PROTOCOL_VERSION,
-        role: this.options.role,
-        cameraId: this.options.cameraId,
-        token: this.options.token,
-        clientId: this.options.clientId,
-      });
+      void (async () => {
+        let token: string | null = null;
+        try {
+          token = await this.options.getToken();
+        } catch {
+          token = null;
+        }
+        if (this.ws !== socket) return;
+        if (!token) {
+          this.options.onLog('error', 'No authentication token available');
+          socket.close(4001, 'missing token');
+          return;
+        }
+        this.rawSend({
+          type: 'hello',
+          protocol: PROTOCOL_VERSION,
+          role: this.options.role,
+          cameraId: this.options.cameraId,
+          token,
+          clientId: this.options.clientId,
+        });
 
-      this.helloTimeout = setTimeout(() => {
-        if (this.helloReceived) return;
-        this.options.onLog('warn', 'hello timed out');
-        socket.close(4000, 'hello timeout');
-      }, TIMING.helloTimeoutMs);
+        this.helloTimeout = setTimeout(() => {
+          if (this.helloReceived) return;
+          this.options.onLog('warn', 'hello timed out');
+          socket.close(4000, 'hello timeout');
+        }, TIMING.helloTimeoutMs);
+      })();
     };
 
     socket.onmessage = (event) => {

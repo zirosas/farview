@@ -8,30 +8,34 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
-import type { PairedCamera } from '../../shared/pairing';
+import type { DeviceRecord, PairedCamera } from '../../shared/pairing';
+import { useAuth } from '../auth/AuthProvider';
 import { createPairingClient, PairingApiError } from '../pairing/api';
 import { resetDeviceIdentity } from '../pairing/device';
 import { useSettings } from '../settings';
 
 /**
- * Device identity + paired-camera registry for Viewer Mode. Registered once
- * per app start; the paired list is fetched from the backend so it survives
- * reinstalls of the camera app and reconnects after restarts.
+ * Device identity + home device registry for Viewer Mode.
+ *
+ * The device list is stored in Supabase and scoped by the signed-in account's
+ * home membership, so it follows the account across devices and survives
+ * reinstalls. The local viewer device row is registered on first launch.
  */
 
 interface DevicesContextValue {
   identity: { deviceId: string; name: string } | null;
   cameras: PairedCamera[];
+  devices: DeviceRecord[];
   loading: boolean;
   error: string | null;
   refresh: () => void;
   removeCamera: (pairingId: string) => Promise<void>;
   renameCamera: (cameraDeviceId: string, name: string) => Promise<void>;
   /**
-   * Delete this device's registration, pairings and pending sessions from
-   * the server, then mint a fresh local identity.
+   * Delete this phone's viewer device row, then mint a fresh local identity.
+   * Camera devices stay in the home; they can be removed from Devices.
    */
   unregisterDevice: () => Promise<void>;
   /** Assign a friendly name to a newly paired camera (client-side cache). */
@@ -43,79 +47,97 @@ const DevicesContext = createContext<DevicesContextValue | null>(null);
 
 const CAMERA_NAMES_KEY = 'farview.cameraNames.v1';
 
-/** How often the paired-camera list is refreshed while the app is open. */
+/** How often the device list is refreshed while the app is open. */
 const REFRESH_INTERVAL_MS = 15_000;
 
 export function DevicesProvider({ children }: { children: React.ReactNode }) {
   const { settings, update } = useSettings();
+  const { session, getAccessToken } = useAuth();
   const deviceId = settings.deviceId;
   const deviceName = settings.deviceName || 'FarView device';
   const [cameras, setCameras] = useState<PairedCamera[]>([]);
+  const [devices, setDevices] = useState<DeviceRecord[]>([]);
+  const [viewerDeviceId, setViewerDeviceId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cameraNames, setCameraNamesState] = useState<Record<string, string>>({});
+  const [cameraNames, setCameraNamesState] = useState<Record<string, string>>(
+    {},
+  );
+
+  const getTokenRef = useRef(getAccessToken);
+  getTokenRef.current = getAccessToken;
+
+  const authed = Boolean(session);
+
+  const client = useCallback(
+    () =>
+      createPairingClient({
+        signalingUrl: settings.signalingUrl,
+        getToken: () => getTokenRef.current(),
+      }),
+    [settings.signalingUrl],
+  );
+
+  const load = useCallback(
+    async (reportErrors: boolean) => {
+      if (!deviceId || !authed) return;
+      if (reportErrors) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const api = client();
+        const viewer = await api.registerViewerDevice({
+          clientId: deviceId,
+          name: deviceName,
+          platform: Platform.OS,
+        });
+        setViewerDeviceId(viewer.id);
+        const list = await api.listDevices(deviceId);
+        setDevices(list.devices);
+        setCameras(list.cameras);
+      } catch (caught) {
+        if (reportErrors) {
+          setError(
+            caught instanceof PairingApiError
+              ? caught.message
+              : 'Could not load your devices.',
+          );
+        }
+        // Silent polls keep the last known list.
+      } finally {
+        if (reportErrors) setLoading(false);
+      }
+    },
+    [authed, client, deviceId, deviceName],
+  );
 
   const refresh = useCallback(() => {
-    if (!deviceId) return;
-    const client = createPairingClient({
-      signalingUrl: settings.signalingUrl,
-      token: settings.token,
-    });
-    setLoading(true);
-    setError(null);
-    client
-      .listPairedCameras(deviceId)
-      .then((list) => {
-        setCameras(list);
-      })
-      .catch((caught) => {
-        if (caught instanceof PairingApiError) {
-          setError(caught.message);
-        } else {
-          setError('Could not load paired cameras.');
-        }
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [deviceId, settings.signalingUrl, settings.token]);
+    void load(true);
+  }, [load]);
 
-  /** Poll without toggling the loading flag (avoids spinner flicker). */
   const refreshSilent = useCallback(() => {
-    if (!deviceId) return;
-    const client = createPairingClient({
-      signalingUrl: settings.signalingUrl,
-      token: settings.token,
-    });
-    client
-      .listPairedCameras(deviceId)
-      .then((list) => {
-        setCameras(list);
-      })
-      .catch(() => {
-        // Silent poll failures keep the last known list.
-      });
-  }, [deviceId, settings.signalingUrl, settings.token]);
+    void load(false);
+  }, [load]);
 
-  // Keep the list fresh: poll periodically and refetch when the app returns
-  // to the foreground, so online status and pairing changes are reflected.
+  // Keep the list fresh while signed in: periodic poll + foreground refetch.
   useEffect(() => {
-    if (!deviceId) return;
-    const interval = setInterval(() => {
-      refreshSilent();
-    }, REFRESH_INTERVAL_MS);
+    if (!authed || !deviceId) {
+      setCameras([]);
+      setDevices([]);
+      setViewerDeviceId(null);
+      return;
+    }
+    refresh();
+    const interval = setInterval(refreshSilent, REFRESH_INTERVAL_MS);
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        refresh();
-      }
+      if (state === 'active') refresh();
     });
     return () => {
       clearInterval(interval);
       subscription.remove();
     };
-    // refreshSilent is stable (no deps).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deviceId, refresh]);
+  }, [authed, deviceId, refresh, refreshSilent]);
 
   // Load locally cached camera names.
   useEffect(() => {
@@ -148,37 +170,41 @@ export function DevicesProvider({ children }: { children: React.ReactNode }) {
 
   const removeCamera = useCallback(
     async (pairingId: string) => {
-      if (!deviceId) return;
-      const client = createPairingClient({
-        signalingUrl: settings.signalingUrl,
-        token: settings.token,
-      });
-      await client.revokePairing(pairingId);
+      await client().removeDevice(pairingId);
+      setCameras((previous) =>
+        previous.filter((camera) => camera.pairingId !== pairingId),
+      );
+      setDevices((previous) => previous.filter((device) => device.id !== pairingId));
       refresh();
     },
-    [deviceId, refresh, settings.signalingUrl, settings.token],
+    [client, refresh],
   );
 
   const renameCamera = useCallback(
     async (cameraDeviceId: string, name: string) => {
-      if (!deviceId) return;
-      const client = createPairingClient({
-        signalingUrl: settings.signalingUrl,
-        token: settings.token,
-      });
-      await client.renameDevice(cameraDeviceId, name);
-      refresh();
+      const updated = await client().renameDevice(cameraDeviceId, name);
+      setDevices((previous) =>
+        previous.map((device) =>
+          device.id === updated.id ? updated : device,
+        ),
+      );
+      setCameras((previous) =>
+        previous.map((camera) =>
+          camera.pairingId === updated.id
+            ? { ...camera, name: updated.name }
+            : camera,
+        ),
+      );
     },
-    [deviceId, refresh, settings.signalingUrl, settings.token],
+    [client],
   );
 
   const unregisterDevice = useCallback(async () => {
-    if (!deviceId) return;
-    const client = createPairingClient({
-      signalingUrl: settings.signalingUrl,
-      token: settings.token,
-    });
-    await client.unregisterDevice(deviceId);
+    if (!viewerDeviceId) {
+      refresh();
+      throw new Error('This device is not registered with the server yet.');
+    }
+    await client().removeDevice(viewerDeviceId);
 
     // Clear the local camera-name cache for the old identity.
     try {
@@ -188,22 +214,19 @@ export function DevicesProvider({ children }: { children: React.ReactNode }) {
     }
     setCameraNamesState({});
     setCameras([]);
+    setDevices([]);
+    setViewerDeviceId(null);
 
-    // New identity, so opening Camera Mode again registers a new device
-    // instead of resurrecting the deleted one.
+    // New identity, so this phone registers as a new device next time.
     const next = await resetDeviceIdentity();
     update({ deviceId: next.deviceId, deviceName: next.name });
-  }, [deviceId, settings.signalingUrl, settings.token, update]);
-
-  // Refresh when identity or connection settings change.
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  }, [client, refresh, update, viewerDeviceId]);
 
   const value = useMemo<DevicesContextValue>(
     () => ({
       identity: { deviceId, name: deviceName },
       cameras,
+      devices,
       loading,
       error,
       refresh,
@@ -217,6 +240,7 @@ export function DevicesProvider({ children }: { children: React.ReactNode }) {
       deviceId,
       deviceName,
       cameras,
+      devices,
       loading,
       error,
       refresh,

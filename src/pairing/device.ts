@@ -1,15 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 
-import { isValidDeviceId } from '../../shared/pairing';
+import { isValidCameraId, isValidDeviceId } from '../../shared/pairing';
 
 /**
- * Stable per-install device identity. Registered with the pairing registry
- * so approvals and revocations can target concrete devices.
+ * Stable per-install device identity (AsyncStorage) and camera credentials
+ * (OS keychain). Only non-secret identifiers live in AsyncStorage; the camera
+ * device token and pairing secret never leave SecureStore.
  */
 
 const DEVICE_ID_KEY = 'farview.deviceId.v1';
 const DEVICE_NAME_KEY = 'farview.deviceName.v1';
+
+const CAMERA_ID_KEY = 'farview.camera.id.v1';
+const CAMERA_SECRET_KEY = 'farview.camera.secret.v1';
+const CAMERA_TOKEN_KEY = 'farview.camera.token.v1';
+const CAMERA_DEVICE_KEY = 'farview.camera.device.v1';
 
 export interface DeviceIdentity {
   deviceId: string;
@@ -80,4 +88,109 @@ export async function resetDeviceIdentity(): Promise<DeviceIdentity> {
     // Non-fatal: the in-memory identity still applies for this session.
   }
   return identity;
+}
+
+// ---------------------------------------------------------------------------
+// Camera credentials (SecureStore)
+// ---------------------------------------------------------------------------
+
+export interface CameraCredentials {
+  cameraId: string;
+  /** Server-assigned camera device id, once registered. */
+  deviceId: string | null;
+  /** Device token (`fvd_...`), once registered. */
+  token: string | null;
+  /** Pre-registration secret proving ownership of the pairing session. */
+  secret: string | null;
+}
+
+function randomCameraId(): string {
+  let suffix = '';
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  for (let i = 0; i < 10; i += 1) {
+    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return `cam-${suffix}`;
+}
+
+async function randomSecret(): Promise<string> {
+  const bytes = await Crypto.getRandomBytesAsync(24);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function loadCameraCredentials(): Promise<CameraCredentials> {
+  let cameraId: string | null = null;
+  let secret: string | null = null;
+  let token: string | null = null;
+  let deviceId: string | null = null;
+  try {
+    cameraId = await SecureStore.getItemAsync(CAMERA_ID_KEY);
+    secret = await SecureStore.getItemAsync(CAMERA_SECRET_KEY);
+    token = await SecureStore.getItemAsync(CAMERA_TOKEN_KEY);
+    deviceId = await SecureStore.getItemAsync(CAMERA_DEVICE_KEY);
+  } catch {
+    // SecureStore unavailable: use an ephemeral identity.
+  }
+
+  if (!cameraId || !isValidCameraId(cameraId)) {
+    cameraId = randomCameraId();
+  }
+  if (!secret) {
+    secret = await randomSecret();
+  }
+
+  try {
+    await SecureStore.setItemAsync(CAMERA_ID_KEY, cameraId);
+    await SecureStore.setItemAsync(CAMERA_SECRET_KEY, secret);
+  } catch {
+    // Non-fatal.
+  }
+
+  return { cameraId, secret, token, deviceId };
+}
+
+export async function saveCameraRegistration(input: {
+  deviceId: string;
+  cameraId: string;
+  token: string;
+}): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(CAMERA_DEVICE_KEY, input.deviceId);
+    await SecureStore.setItemAsync(CAMERA_ID_KEY, input.cameraId);
+    await SecureStore.setItemAsync(CAMERA_TOKEN_KEY, input.token);
+    // Keep the locally generated secret: it proves this phone owns the
+    // camera id and lets a removed camera pair again without app data reset.
+  } catch {
+    // Non-fatal.
+  }
+}
+
+/** Forget only the registration; keep the camera id + ownership secret. */
+export async function clearCameraRegistration(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(CAMERA_TOKEN_KEY);
+    await SecureStore.deleteItemAsync(CAMERA_DEVICE_KEY);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+export async function saveCameraRoom(cameraId: string): Promise<void> {
+  if (!isValidCameraId(cameraId)) return;
+  try {
+    await SecureStore.setItemAsync(CAMERA_ID_KEY, cameraId);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+export async function clearCameraCredentials(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(CAMERA_ID_KEY);
+    await SecureStore.deleteItemAsync(CAMERA_SECRET_KEY);
+    await SecureStore.deleteItemAsync(CAMERA_TOKEN_KEY);
+    await SecureStore.deleteItemAsync(CAMERA_DEVICE_KEY);
+  } catch {
+    // Non-fatal.
+  }
 }

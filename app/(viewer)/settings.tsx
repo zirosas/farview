@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAuth } from '../../src/auth/AuthProvider';
 import { Button } from '../../src/components/Button';
 import { Field, TextButton } from '../../src/components/Field';
 import { Logo } from '../../src/components/Logo';
@@ -29,22 +30,26 @@ import {
 import { displaySignalingUrl, isValidSignalingUrl } from '../../src/utils/signalingUrl';
 
 /**
- * Settings: connection & camera management (pairing), appearance,
- * privacy, mode switch and about. Detection settings and notifications are
- * not part of this build and are therefore not shown.
+ * Settings: account, devices, connection, appearance, privacy and mode.
+ * Detection settings and notifications are not part of this build.
  */
 export default function SettingsScreen() {
   const router = useRouter();
   const { settings, update, reset } = useSettings();
+  const { user, signOut } = useAuth();
   const { clearEvents, controller } = useViewer();
-  const { cameras: pairedCameras, identity, unregisterDevice } = useDevices();
+  const {
+    cameras: pairedCameras,
+    devices,
+    identity,
+    unregisterDevice,
+  } = useDevices();
   const { colors } = useTheme();
   const { preference, setPreference } = useAppearance();
 
   const [draft, setDraft] = useState(settings);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showToken, setShowToken] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [unregistering, setUnregistering] = useState(false);
   const [deviceDeleted, setDeviceDeleted] = useState(false);
@@ -62,16 +67,11 @@ export default function SettingsScreen() {
 
   const save = (): boolean => {
     const signalingUrl = draft.signalingUrl.trim();
-    const token = draft.token.trim();
     if (!isValidSignalingUrl(signalingUrl)) {
       setError('Enter a valid Worker URL (https://… or http://… for LAN dev).');
       return false;
     }
-    if (!token) {
-      setError('Auth token is required.');
-      return false;
-    }
-    update({ ...draft, signalingUrl, token });
+    update({ ...draft, signalingUrl });
     setSaved(true);
     return true;
   };
@@ -81,7 +81,7 @@ export default function SettingsScreen() {
       'Delete this device registration?',
       `This removes ${
         identity?.deviceId ?? 'this device'
-      } and all of its pairings from the server. Live access is revoked and a new device identity is created. Local settings are kept, but cameras must be paired again.`,
+      } from your account. Live view on this phone stops until it registers again. Your cameras stay in the account.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -110,6 +110,20 @@ export default function SettingsScreen() {
     );
   };
 
+  const confirmSignOut = () => {
+    Alert.alert('Sign out?', 'Your cameras stay paired to your account.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign out',
+        style: 'destructive',
+        onPress: () => {
+          controller.disconnect();
+          void signOut().then(() => router.replace('/'));
+        },
+      },
+    ]);
+  };
+
   const appearanceOptions: Array<{ value: AppearancePreference; label: string }> = [
     { value: 'system', label: 'System' },
     { value: 'light', label: 'Light' },
@@ -134,50 +148,64 @@ export default function SettingsScreen() {
       >
         {/* Account */}
         <SectionHeader title="Account" />
-        <Card style={styles.noteCard}>
-          <Text style={[styles.noteText, { color: colors.textMuted }]}>
-            FarView works without an account. Your cameras and credentials are
-            tied to this device only.
-          </Text>
+        <Card style={styles.sectionCard}>
+          <ListRow
+            icon="shield"
+            title={user?.email ?? 'Signed in'}
+            subtitle="Email and password account"
+            onPress={() => router.push('/account' as never)}
+          />
+          <ListRow
+            icon="power"
+            title="Sign out"
+            subtitle="Cameras stay paired to your account"
+            onPress={confirmSignOut}
+          />
         </Card>
 
-        {/* Camera management */}
+        {/* Devices */}
         <SectionHeader
-          title="Camera management"
+          title="Devices"
           action={
             <StatusPill
-              label={controller.activeCameraId ? 'Connected' : 'Not connected'}
-              tone={controller.activeCameraId ? 'ok' : 'neutral'}
-              icon={controller.activeCameraId ? 'check' : 'power'}
+              label={
+                devices.filter((device) => device.online).length > 0
+                  ? `${devices.filter((device) => device.online).length} online`
+                  : 'None online'
+              }
+              tone={
+                devices.some((device) => device.online) ? 'ok' : 'neutral'
+              }
+              icon={devices.some((device) => device.online) ? 'wifi' : 'wifiOff'}
             />
           }
         />
         <Card style={styles.sectionCard}>
           <ListRow
             icon="camera"
-            title="Default camera"
+            title="All devices"
             subtitle={
-              pairedCameras.length > 0
-                ? `${pairedCameras.length} camera${pairedCameras.length === 1 ? '' : 's'} paired`
-                : 'No cameras paired yet'
+              devices.length > 0
+                ? `${devices.length} device${devices.length === 1 ? '' : 's'} · ${pairedCameras.length} camera${
+                    pairedCameras.length === 1 ? '' : 's'
+                  }`
+                : 'No devices yet'
             }
-            onPress={() => router.push('/cameras')}
+            onPress={() => router.push('/devices' as never)}
           />
           <ListRow
             icon="plus"
             title="Pair a new camera"
-            subtitle="Pairing code and auth token setup"
-            onPress={() => router.push('/pair')}
+            subtitle="Scan a QR code or enter a 6-digit code"
+            onPress={() => router.push('/add-camera')}
           />
           <ListRow
             icon="trash"
             title="Delete this device registration"
             subtitle={
               deviceDeleted
-                ? 'Deleted — this phone now uses a new identity'
-                : `Remove ${
-                    identity?.deviceId ?? 'this device'
-                  } and all pairings from the server`
+                ? 'Deleted — this phone will register again on next launch'
+                : `Remove ${identity?.deviceId ?? 'this phone'} from your account`
             }
             onPress={unregistering ? undefined : deleteDeviceRegistration}
             disabled={unregistering}
@@ -207,20 +235,6 @@ export default function SettingsScreen() {
             hint={
               error ?? 'Cloudflare Worker + Durable Object signaling endpoint.'
             }
-          />
-          <Field
-            label="Auth token"
-            value={draft.token}
-            onChangeText={(token) => edit({ token })}
-            placeholder="shared auth token"
-            secureTextEntry={!showToken}
-            accessory={
-              <TextButton
-                title={showToken ? 'Hide' : 'Show'}
-                onPress={() => setShowToken((value) => !value)}
-              />
-            }
-            hint="Stored on-device in AsyncStorage."
           />
           {error ? (
             <Text style={[styles.error, { color: colors.danger }]}>{error}</Text>
@@ -339,14 +353,13 @@ export default function SettingsScreen() {
         <SectionHeader title="Privacy" />
         <Card style={styles.sectionCard}>
           <Text style={[styles.privacyText, { color: colors.textMuted }]}>
-            Credentials and events are stored only on this device. Video
-            streams peer-to-peer (WebRTC); capture starts only while a viewer
-            is connected.
+            Video, audio, recordings and device settings stay on your devices.
+            Only account, device and pairing state is stored in the cloud.
           </Text>
           <ListRow
             icon="info"
             title="Clear local data"
-            subtitle="Stored pairing, ICE settings and event history"
+            subtitle="Stored ICE settings and event history"
             onPress={() => {
               reset();
               clearEvents();
@@ -363,7 +376,10 @@ export default function SettingsScreen() {
             icon="camera"
             title="Switch to Camera Mode"
             subtitle="Use this phone as a camera"
-            onPress={() => router.push('/camera')}
+            onPress={() => {
+              update({ mode: 'camera' });
+              router.push('/camera' as never);
+            }}
           />
         </Card>
 
@@ -413,13 +429,6 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: spacing.xxl,
     gap: spacing.md,
-  },
-  noteCard: {
-    padding: spacing.md,
-  },
-  noteText: {
-    fontSize: 13,
-    lineHeight: 19,
   },
   sectionCard: {
     gap: spacing.md,

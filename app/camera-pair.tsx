@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '../src/components/Button';
@@ -8,16 +8,22 @@ import { QrCode } from '../src/components/QrCode';
 import { StatusPill } from '../src/components/StatusPill';
 import { StateBlock } from '../src/components/ui';
 import { PairingApiError, createPairingClient } from '../src/pairing/api';
-import { loadDeviceIdentity } from '../src/pairing/device';
+import {
+  clearCameraRegistration,
+  loadCameraCredentials,
+  loadDeviceIdentity,
+  saveCameraRegistration,
+  saveCameraRoom,
+} from '../src/pairing/device';
 import { useSettings } from '../src/settings';
 import { forcedDarkTheme, spacing } from '../src/theme';
 import { PAIRING_SESSION_TTL_MS } from '../shared/pairing';
 
 /**
- * Camera pairing screen: registers the camera device, creates a pairing
- * session and shows the QR code + 6-digit code with a countdown. When a
- * viewer claims the session, the camera owner approves or rejects. After a
- * successful pairing, Camera Mode takes over with the assigned room id.
+ * Camera pairing screen: opens a single-use session and shows the QR code +
+ * 6-digit code with a countdown. When a signed-in viewer claims it, this
+ * camera owner approves or rejects. Approval registers the camera in the
+ * viewer's home and issues a device token that is stored in SecureStore.
  */
 
 type Stage = 'idle' | 'waiting' | 'pending-approval' | 'paired' | 'error';
@@ -38,9 +44,10 @@ export default function CameraPairScreen() {
   const [viewerName, setViewerName] = useState<string | null>(null);
 
   const identityRef = useRef<{ deviceId: string; name: string } | null>(null);
+  const credentialsRef = useRef<
+    Awaited<ReturnType<typeof loadCameraCredentials>> | null
+  >(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stageRef = useRef<Stage>('idle');
-  stageRef.current = stage;
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -57,6 +64,15 @@ export default function CameraPairScreen() {
     };
   }, [stopPolling]);
 
+  const makeClient = useCallback(() => {
+    const credentials = credentialsRef.current;
+    return createPairingClient({
+      signalingUrl: settings.signalingUrl,
+      token: credentials?.token ?? null,
+      cameraSecret: credentials?.token ? null : credentials?.secret ?? null,
+    });
+  }, [settings.signalingUrl]);
+
   const beginPairing = useCallback(async () => {
     stopPolling();
     setStage('idle');
@@ -67,8 +83,8 @@ export default function CameraPairScreen() {
     setSessionId(null);
     setExpiresAt(null);
 
-    if (!settings.signalingUrl.trim() || !settings.token.trim()) {
-      setError('Set the Worker URL and auth token first (Viewer → Settings → Connection).');
+    if (!settings.signalingUrl.trim()) {
+      setError('Set the signaling server URL in Settings first.');
       setStage('error');
       return;
     }
@@ -77,42 +93,65 @@ export default function CameraPairScreen() {
       const identity =
         identityRef.current ?? (await loadDeviceIdentity());
       identityRef.current = identity;
+      const credentials =
+        credentialsRef.current ?? (await loadCameraCredentials());
+      credentialsRef.current = credentials;
 
-      const client = createPairingClient({
-        signalingUrl: settings.signalingUrl,
-        token: settings.token,
-      });
-      const device = await client.registerDevice({
-        deviceId: identity.deviceId,
-        name: identity.name,
-        type: 'camera',
-        platform: 'react-native',
-      });
-      const cameraDeviceId = device.id;
-      const cameraId = device.cameraId ?? '';
+      const client = makeClient();
 
-      const result = await client.createPairingSession(cameraDeviceId);
+      const openAsNew = () =>
+        createPairingClient({
+          signalingUrl: settings.signalingUrl,
+          cameraSecret: credentials.secret ?? '',
+        }).openSession({
+          cameraId: credentials.cameraId,
+          clientId: identity.deviceId,
+          name: identity.name,
+          cameraSecret: credentials.secret ?? '',
+        });
+
+      // Registered cameras open a session for another viewer; unregistered
+      // cameras prove ownership with their locally generated secret.
+      let result;
+      if (credentials.token) {
+        try {
+          result = await client.createSession();
+        } catch (caught) {
+          // The camera may have been removed from its home. Fall back to
+          // first-time pairing, which re-registers it with a fresh token.
+          if (caught instanceof PairingApiError && caught.status === 401) {
+            await clearCameraRegistration();
+            credentialsRef.current = {
+              ...credentials,
+              token: null,
+              deviceId: null,
+            };
+            result = await openAsNew();
+          } else {
+            throw caught;
+          }
+        }
+      } else {
+        result = await openAsNew();
+      }
+
       setToken(result.token);
       setCode(result.code);
       setSessionId(result.session.id);
       setExpiresAt(result.session.expiresAt);
       setStage('waiting');
 
-      // Persist the assigned room id so Camera Mode can start immediately
-      // after pairing.
-      update({ cameraId, cameraDeviceId });
-
       stopPolling();
       pollRef.current = setInterval(() => {
         void (async () => {
           try {
-            const view = await client.getSession(result.session.id);
+            const view = await makeClient().getSession(result.session.id);
             if (view.status === 'pending-approval') {
               setStage('pending-approval');
               setViewerName(view.requestedViewerName);
               stopPolling();
             } else if (view.status === 'expired') {
-              setStage('waiting'); // show expired → auto-refresh UI
+              setStage('waiting');
               setError('Code expired. Tap refresh to generate a new one.');
               setExpiresAt(0);
               stopPolling();
@@ -130,7 +169,7 @@ export default function CameraPairScreen() {
           : 'Could not reach the signaling server.',
       );
     }
-  }, [settings.signalingUrl, settings.token, stopPolling, update]);
+  }, [makeClient, settings.signalingUrl, stopPolling]);
 
   useEffect(() => {
     void beginPairing();
@@ -139,20 +178,29 @@ export default function CameraPairScreen() {
 
   const approve = useCallback(async () => {
     const sessionIdValue = sessionId;
-    const identity = identityRef.current;
-    if (!sessionIdValue || !identity) return;
-    const client = createPairingClient({
-      signalingUrl: settings.signalingUrl,
-      token: settings.token,
-    });
+    if (!sessionIdValue) return;
     try {
-      const result = await client.approveSession(sessionIdValue, identity.deviceId);
-      if (result.session.status === 'paired') {
-        setStage('paired');
-        stopPolling();
-        // Continue into Camera Mode after a short beat.
-        setTimeout(() => router.replace('/camera'), 900);
+      const result = await makeClient().approveSession(sessionIdValue, Platform.OS);
+      const cameraId = result.device.cameraId;
+      if (result.deviceToken) {
+        await saveCameraRegistration({
+          deviceId: result.device.id,
+          cameraId: cameraId ?? credentialsRef.current?.cameraId ?? '',
+          token: result.deviceToken,
+        });
+      } else if (cameraId) {
+        await saveCameraRoom(cameraId);
       }
+      if (cameraId) {
+        update({
+          cameraId,
+          cameraDeviceId: result.device.id,
+          mode: 'camera',
+        });
+      }
+      setStage('paired');
+      stopPolling();
+      setTimeout(() => router.replace('/camera'), 900);
     } catch (caught) {
       setStage('error');
       setError(
@@ -161,22 +209,18 @@ export default function CameraPairScreen() {
           : 'Approval failed. Try again.',
       );
     }
-  }, [router, sessionId, settings.signalingUrl, settings.token, stopPolling]);
+  }, [makeClient, router, sessionId, stopPolling, update]);
 
   const reject = useCallback(async () => {
     if (!sessionId) return;
-    const client = createPairingClient({
-      signalingUrl: settings.signalingUrl,
-      token: settings.token,
-    });
     try {
-      await client.rejectSession(sessionId);
+      await makeClient().rejectSession(sessionId);
     } catch {
       // Rejection failure is non-fatal; go back to waiting with a new code.
     }
     stopPolling();
     void beginPairing();
-  }, [beginPairing, sessionId, settings.signalingUrl, settings.token, stopPolling]);
+  }, [beginPairing, makeClient, sessionId, stopPolling]);
 
   const secondsLeft =
     expiresAt === null ? null : Math.max(0, Math.ceil((expiresAt - now) / 1000));
@@ -289,11 +333,7 @@ export default function CameraPairScreen() {
               variant="ghost"
               onPress={() => {
                 if (sessionId) {
-                  const client = createPairingClient({
-                    signalingUrl: settings.signalingUrl,
-                    token: settings.token,
-                  });
-                  void client.cancelSession(sessionId).catch(() => {});
+                  void makeClient().cancelSession(sessionId).catch(() => {});
                 }
                 stopPolling();
                 router.back();

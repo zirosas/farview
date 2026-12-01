@@ -1,44 +1,22 @@
 export interface Env {
+  /** WebRTC signaling room (one Durable Object per camera id). */
   ROOMS: DurableObjectNamespace;
-  /** Device pairing registry (single logical instance). */
-  PAIRING?: DurableObjectNamespace;
-  /** Fixed camera ID accepted by this deployment. */
-  CAMERA_ID?: string;
-  /**
-   * Comma-separated list of camera IDs accepted by this deployment.
-   * CAMERA_ID is still honored for backwards compatibility.
-   */
-  CAMERA_IDS?: string;
-  /** Shared auth token, provided with `wrangler secret put AUTH_TOKEN`. */
-  AUTH_TOKEN: string;
+  /** Supabase project URL, e.g. https://xxxx.supabase.co. */
+  SUPABASE_URL: string;
+  /** Service role key. Never exposed to clients. */
+  SUPABASE_SERVICE_ROLE_KEY: string;
+  /** Anon key, used only for the auth token verification fallback. */
+  SUPABASE_ANON_KEY?: string;
+  /** Legacy Supabase JWT secret (HS256 projects). */
+  SUPABASE_JWT_SECRET?: string;
+  /** Optional JWKS override for asymmetric signing keys. */
+  SUPABASE_JWKS_URL?: string;
   /** Optional dedicated secret for pairing code hashing. */
   PAIRING_SECRET?: string;
   /** Close sockets that have been silent for this long. Default 30000. */
   HEARTBEAT_TIMEOUT_MS?: string;
   /** Maximum viewer session lifetime in ms. 0 disables. Default 1800000. */
   SESSION_MAX_MS?: string;
-  /**
-   * Development/test escape hatch: accept any syntactically valid camera ID.
-   * Never enable this on a public deployment.
-   */
-  ALLOW_ANY_CAMERA_ID?: string;
-}
-
-export function allowedCameraIds(env: Env): string[] {
-  const ids = new Set<string>();
-  if (env.CAMERA_ID) ids.add(env.CAMERA_ID);
-  for (const rawId of (env.CAMERA_IDS ?? '').split(',')) {
-    const id = rawId.trim();
-    if (id) ids.add(id);
-  }
-  return [...ids];
-}
-
-export function isCameraAllowed(env: Env, cameraId: string): boolean {
-  return (
-    env.ALLOW_ANY_CAMERA_ID === 'true' ||
-    allowedCameraIds(env).includes(cameraId)
-  );
 }
 
 export function parseDuration(

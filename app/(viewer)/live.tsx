@@ -17,6 +17,7 @@ import { Button } from '../../src/components/Button';
 import { Icon } from '../../src/components/Icon';
 import { StatusPill } from '../../src/components/StatusPill';
 import { Card, IconTile } from '../../src/components/ui';
+import { useAuth } from '../../src/auth/AuthProvider';
 import { useRtcStats } from '../../src/hooks/useRtcStats';
 import { useViewer } from '../../src/state/viewer';
 import { useSettings } from '../../src/settings';
@@ -49,6 +50,7 @@ export default function LiveScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ camera?: string }>();
   const { settings, update } = useSettings();
+  const { session: authSession } = useAuth();
   const { controller, lastSeenAt } = useViewer();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -99,8 +101,8 @@ export default function LiveScreen() {
   useEffect(() => {
     if (connectedToTarget || !target) return;
     if (autoConnectRef.current === target) return;
-    if (!settings.signalingUrl.trim() || !settings.token.trim()) {
-      setError('Set up pairing first.');
+    if (!settings.signalingUrl.trim() || !authSession) {
+      setError('Sign in and set the signaling server first.');
       return;
     }
     autoConnectRef.current = target;
@@ -113,8 +115,8 @@ export default function LiveScreen() {
   }, [target, connectedToTarget]);
 
   const handleConnect = () => {
-    if (!settings.signalingUrl.trim() || !settings.token.trim()) {
-      setError('Set up pairing first.');
+    if (!settings.signalingUrl.trim() || !authSession) {
+      setError('Sign in and set the signaling server first.');
       return;
     }
     setError(null);

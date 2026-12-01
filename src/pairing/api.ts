@@ -1,26 +1,28 @@
 import {
-  PAIRING_SESSION_TTL_MS,
   type ApproveSessionResponse,
   type ClaimSessionResponse,
   type CreateSessionResponse,
   type DeviceRecord,
   type GetSessionResponse,
   type ListDevicesResponse,
-  type PairedCamera,
+  type PairingErrorBody,
   type PairingSessionView,
-  type RegisterDeviceRequest,
   type RegisterDeviceResponse,
 } from '../../shared/pairing';
 import { buildHttpUrl, isValidSignalingUrl } from '../utils/signalingUrl';
 
 /**
- * Typed client for the FarView pairing API. All calls carry the shared
- * bearer token; pairing tokens and codes only travel inside bodies.
+ * Typed client for the FarView pairing/device API.
+ *
+ * Viewers pass their Supabase access token (resolved per request so refreshes
+ * are picked up). Cameras pass either the device token issued at pairing or,
+ * before registration, the camera secret generated on the device.
  */
 
 export type PairingApiErrorCode =
   | 'invalid-request'
   | 'unauthorized'
+  | 'forbidden'
   | 'not-found'
   | 'expired'
   | 'already-used'
@@ -28,6 +30,9 @@ export type PairingApiErrorCode =
   | 'rate-limited'
   | 'already-claimed'
   | 'invalid-state'
+  | 'no-home'
+  | 'camera-id-in-use'
+  | 'device-revoked'
   | 'network'
   | 'unavailable';
 
@@ -52,7 +57,12 @@ export class PairingApiError extends Error {
 
 export interface PairingClientConfig {
   signalingUrl: string;
-  token: string;
+  /** User access token or camera device token. */
+  token?: string | null;
+  /** Resolve a fresh token per request (viewers). */
+  getToken?: () => Promise<string | null>;
+  /** Pre-registration camera secret. */
+  cameraSecret?: string | null;
 }
 
 function requireUrl(config: PairingClientConfig): string {
@@ -62,42 +72,54 @@ function requireUrl(config: PairingClientConfig): string {
   return config.signalingUrl;
 }
 
+async function resolveToken(
+  config: PairingClientConfig,
+): Promise<string | null> {
+  if (config.getToken) return config.getToken();
+  return config.token ?? null;
+}
+
 async function call<T>(
   config: PairingClientConfig,
   path: string,
   init?: { method?: string; body?: unknown },
 ): Promise<T> {
   const base = requireUrl(config);
-  const response = await fetch(buildHttpUrl(base, path), {
-    method: init?.method ?? 'GET',
-    headers: {
-      authorization: `Bearer ${config.token}`,
-      ...(init?.body !== undefined
-        ? { 'content-type': 'application/json' }
-        : {}),
-    },
-    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
-  });
+  const token = await resolveToken(config);
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (config.cameraSecret) headers['x-camera-secret'] = config.cameraSecret;
+
+  let response: Response;
+  try {
+    response = await fetch(buildHttpUrl(base, path), {
+      method: init?.method ?? 'GET',
+      headers,
+      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    throw new PairingApiError('network', 0, 'Could not reach the server.');
+  }
 
   const text = await response.text();
   let body: unknown = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
   }
 
   if (!response.ok) {
-    const payload = body as {
-      error?: string;
-      message?: string;
-      retryAfterMs?: number;
-    } | null;
+    const errorBody = (body ?? {}) as PairingErrorBody;
     throw new PairingApiError(
-      (payload?.error as PairingApiErrorCode) ?? 'unavailable',
+      (errorBody.code ?? errorBody.error ?? 'unavailable') as PairingApiErrorCode,
       response.status,
-      payload?.message,
-      payload?.retryAfterMs ?? null,
+      errorBody.message ?? errorBody.error ?? `HTTP ${response.status}`,
+      errorBody.retryAfterMs ?? null,
     );
   }
 
@@ -106,26 +128,30 @@ async function call<T>(
 
 export function createPairingClient(config: PairingClientConfig) {
   return {
-    registerDevice(request: RegisterDeviceRequest): Promise<DeviceRecord> {
-      return call<RegisterDeviceResponse>(config, '/devices/register', {
+    /** Unregistered camera: open a session with a camera-generated secret. */
+    openSession(input: {
+      cameraId: string;
+      clientId: string;
+      name: string;
+      cameraSecret: string;
+    }): Promise<CreateSessionResponse> {
+      return call<CreateSessionResponse>(config, '/pairing/open', {
         method: 'POST',
-        body: request,
-      }).then((body) => body.device);
+        body: input,
+      });
     },
 
-    createPairingSession(
-      cameraDeviceId: string,
-    ): Promise<CreateSessionResponse> {
+    /** Registered camera (device token): open a session for another viewer. */
+    createSession(): Promise<CreateSessionResponse> {
       return call<CreateSessionResponse>(config, '/pairing/sessions', {
         method: 'POST',
-        body: { cameraDeviceId },
+        body: {},
       });
     },
 
     claimSession(input: {
       token?: string;
       code?: string;
-      viewerDeviceId: string;
       viewerName: string;
     }): Promise<ClaimSessionResponse> {
       return call<ClaimSessionResponse>(config, '/pairing/claim', {
@@ -141,14 +167,11 @@ export function createPairingClient(config: PairingClientConfig) {
       ).then((body) => body.session);
     },
 
-    approveSession(
-      sessionId: string,
-      cameraDeviceId: string,
-    ): Promise<ApproveSessionResponse> {
+    approveSession(sessionId: string, platform?: string): Promise<ApproveSessionResponse> {
       return call<ApproveSessionResponse>(
         config,
         `/pairing/sessions/${encodeURIComponent(sessionId)}/approve`,
-        { method: 'POST', body: { cameraDeviceId } },
+        { method: 'POST', body: { platform } },
       );
     },
 
@@ -168,48 +191,44 @@ export function createPairingClient(config: PairingClientConfig) {
       ).then(() => undefined);
     },
 
-    listPairedCameras(viewerDeviceId: string): Promise<PairedCamera[]> {
-      return call<ListDevicesResponse>(
-        config,
-        `/devices?viewerDeviceId=${encodeURIComponent(viewerDeviceId)}`,
-      ).then((body) => body.cameras);
+    registerViewerDevice(input: {
+      clientId: string;
+      name: string;
+      platform: string;
+    }): Promise<DeviceRecord> {
+      return call<RegisterDeviceResponse>(config, '/devices/register', {
+        method: 'POST',
+        body: input,
+      }).then((body) => body.device);
     },
 
-    revokePairing(pairingId: string): Promise<void> {
+    listDevices(clientId?: string): Promise<ListDevicesResponse> {
+      const query = clientId
+        ? `?clientId=${encodeURIComponent(clientId)}`
+        : '';
+      return call<ListDevicesResponse>(config, `/devices${query}`);
+    },
+
+    renameDevice(deviceId: string, name: string): Promise<DeviceRecord> {
+      return call<{ device: DeviceRecord }>(
+        config,
+        `/devices/${encodeURIComponent(deviceId)}`,
+        { method: 'PATCH', body: { name } },
+      ).then((body) => body.device);
+    },
+
+    removeDevice(deviceId: string): Promise<void> {
       return call<unknown>(
         config,
-        `/device-pairings/${encodeURIComponent(pairingId)}`,
+        `/devices/${encodeURIComponent(deviceId)}`,
         { method: 'DELETE' },
       ).then(() => undefined);
     },
 
-    renameDevice(deviceId: string, name: string): Promise<void> {
-      return call<unknown>(config, `/devices/${encodeURIComponent(deviceId)}`, {
-        method: 'PATCH',
-        body: { name, platform: '' },
-      }).then(() => undefined);
-    },
-
-    /**
-     * Remove this device's registry entry together with every pairing and
-     * pending session that references it. Works for cameras and viewers;
-     * an already-absent device resolves successfully.
-     */
-    async unregisterDevice(deviceId: string): Promise<void> {
-      try {
-        await call<unknown>(
-          config,
-          `/registry/devices/${encodeURIComponent(deviceId)}`,
-          { method: 'DELETE' },
-        );
-      } catch (caught) {
-        if (caught instanceof PairingApiError && caught.status === 404) {
-          return;
-        }
-        throw caught;
-      }
+    deleteAccount(): Promise<void> {
+      return call<unknown>(config, '/account', { method: 'DELETE' }).then(
+        () => undefined,
+      );
     },
   };
 }
-
-export { PAIRING_SESSION_TTL_MS };

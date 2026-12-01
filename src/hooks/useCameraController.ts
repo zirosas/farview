@@ -14,7 +14,20 @@ import { useLogger } from './useLogger';
 
 export type CameraPermission = 'unknown' | 'granted' | 'denied';
 
-export function useCameraController(settings: AppSettings) {
+/**
+ * Camera credentials for signaling. `getToken` resolves the device token
+ * issued at pairing; `null` when this phone has not been paired yet.
+ */
+export interface CameraAuth {
+  cameraId: string;
+  deviceId: string | null;
+  getToken: () => Promise<string | null>;
+}
+
+export function useCameraController(
+  settings: AppSettings,
+  auth: CameraAuth | null,
+) {
   const [signaling, setSignaling] = useState<SignalingStatus>('idle');
   const [signalingDetail, setSignalingDetail] = useState<string | undefined>();
   const [phase, setPhase] = useState<SessionPhase>('idle');
@@ -29,6 +42,8 @@ export function useCameraController(settings: AppSettings) {
   const { entries, log, clear } = useLogger();
   const clientRef = useRef<SignalingClient | null>(null);
   const sessionRef = useRef<CameraSession | null>(null);
+  const authRef = useRef(auth);
+  authRef.current = auth;
 
   const iceConfig = useMemo(
     () => buildIceConfig(settings),
@@ -90,13 +105,14 @@ export function useCameraController(settings: AppSettings) {
   );
 
   useEffect(() => {
+    if (!auth) return;
     const client = new SignalingClient({
       baseUrl: settings.signalingUrl,
       role: 'camera',
-      cameraId: settings.cameraId,
-      token: settings.token,
+      cameraId: auth.cameraId,
+      getToken: () => authRef.current?.getToken() ?? Promise.resolve(null),
       clientId: createClientId('cam'),
-      deviceId: settings.deviceId || undefined,
+      deviceId: auth.deviceId ?? undefined,
       onStatus: (status, detail) => {
         setSignaling(status);
         setSignalingDetail(detail);
@@ -148,8 +164,8 @@ export function useCameraController(settings: AppSettings) {
     };
   }, [
     settings.signalingUrl,
-    settings.cameraId,
-    settings.token,
+    auth?.cameraId,
+    auth?.deviceId,
     startSession,
     stopSession,
     log,

@@ -1,8 +1,9 @@
 import { useRouter } from 'expo-router';
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useAuth } from '../src/auth/AuthProvider';
 import { Button } from '../src/components/Button';
 import { Icon } from '../src/components/Icon';
 import { Logo } from '../src/components/Logo';
@@ -11,25 +12,39 @@ import { useSettings } from '../src/settings';
 import { useTheme, spacing } from '../src/theme';
 
 /**
- * Welcome / onboarding: FarView logo, tagline and a short product
- * introduction. FarView works without an account, so there is a single
- * "Get started" action (no fake sign-in).
+ * Welcome / launch screen.
+ *
+ * A saved mode skips this screen entirely. Viewer Mode needs the account
+ * session; Camera Mode works without an account, so it is always reachable
+ * from here.
  */
 export default function WelcomeScreen() {
   const router = useRouter();
-  const { colors, spacing: sp, radius: r } = useTheme();
+  const { colors, spacing: sp } = useTheme();
   const insets = useSafeAreaInsets();
   const { settings } = useSettings();
+  const { ready, session, configured } = useAuth();
 
-  const hasSetup = Boolean(
-    settings.signalingUrl.trim() && settings.token.trim(),
-  );
+  useEffect(() => {
+    if (!ready) return;
+    if (settings.mode === 'camera') {
+      router.replace('/camera');
+      return;
+    }
+    if (settings.mode === 'viewer' && session) {
+      router.replace('/home');
+    }
+  }, [ready, router, session, settings.mode]);
 
-  const bullets: Array<{ icon: 'eye' | 'camera' | 'shield'; title: string; body: string }> = [
+  const bullets: Array<{
+    icon: 'eye' | 'camera' | 'shield';
+    title: string;
+    body: string;
+  }> = [
     {
       icon: 'eye',
       title: 'See your home live',
-      body: 'Watch any paired phone camera in real time, from anywhere.',
+      body: 'Watch every camera you own in real time, from anywhere.',
     },
     {
       icon: 'camera',
@@ -39,12 +54,17 @@ export default function WelcomeScreen() {
     {
       icon: 'shield',
       title: 'Private by design',
-      body: 'Direct, encrypted video. Credentials stay on your devices.',
+      body: 'Direct, encrypted video. Recordings never leave your devices.',
     },
   ];
 
   return (
-    <View style={[styles.safe, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
+    <View
+      style={[
+        styles.safe,
+        { backgroundColor: colors.bg, paddingTop: insets.top },
+      ]}
+    >
       <View style={[styles.hero, { paddingHorizontal: sp.xl }]}>
         <Logo size={56} />
         <Text style={[styles.tagline, { color: colors.primary }]}>
@@ -52,15 +72,17 @@ export default function WelcomeScreen() {
         </Text>
         <Text style={[styles.intro, { color: colors.textMuted }]}>
           FarView is a smart security camera app for the phones you already
-          own. Pair two devices and keep an eye on what matters — no cloud
-          account, no complicated setup.
+          own. Create an account to manage your cameras, or turn this phone
+          into a camera in a few taps.
         </Text>
       </View>
 
       <View style={[styles.bullets, { paddingHorizontal: sp.xl }]}>
         {bullets.map((bullet) => (
           <View key={bullet.title} style={styles.bullet}>
-            <View style={[styles.bulletIcon, { backgroundColor: colors.primarySoft }]}>
+            <View
+              style={[styles.bulletIcon, { backgroundColor: colors.primarySoft }]}
+            >
               <Icon name={bullet.icon} size={18} color={colors.primary} />
             </View>
             <View style={styles.bulletText}>
@@ -82,9 +104,33 @@ export default function WelcomeScreen() {
         ]}
       >
         <Button
-          title={hasSetup ? 'Continue' : 'Get started'}
-          onPress={() => router.push('/mode')}
+          title="Create an account"
+          onPress={() => router.push('/auth/sign-up' as never)}
         />
+        <Button
+          title="Sign in"
+          variant="secondary"
+          onPress={() => router.push('/auth/sign-in' as never)}
+        />
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            router.push(
+              (settings.cameraDeviceId ? '/camera' : '/camera-pair') as never,
+            )
+          }
+          style={({ pressed }) => [styles.cameraLink, pressed && { opacity: 0.6 }]}
+        >
+          <Icon name="camera" size={15} color={colors.textMuted} />
+          <Text style={[styles.cameraLinkText, { color: colors.textMuted }]}>
+            Use this phone as a camera
+          </Text>
+        </Pressable>
+        {!configured ? (
+          <Text style={[styles.configHint, { color: colors.warn }]}>
+            Supabase is not configured in this build.
+          </Text>
+        ) : null}
         <Text style={[styles.version, { color: colors.textFaint }]}>
           FarView {APP_VERSION} · Smart Security Camera
         </Text>
@@ -143,6 +189,21 @@ const styles = StyleSheet.create({
   },
   footer: {
     gap: spacing.md,
+  },
+  cameraLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: spacing.xs,
+  },
+  cameraLinkText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  configHint: {
+    fontSize: 11,
+    textAlign: 'center',
   },
   version: {
     fontSize: 11,

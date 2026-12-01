@@ -17,7 +17,10 @@ const RESTART_REQUEST_MIN_INTERVAL_MS = 5_000;
 
 export type ViewerController = ReturnType<typeof useViewerController>;
 
-export function useViewerController(settings: AppSettings) {
+export function useViewerController(
+  settings: AppSettings,
+  getAccessToken: () => Promise<string | null>,
+) {
   const [signaling, setSignaling] = useState<SignalingStatus>('idle');
   const [signalingDetail, setSignalingDetail] = useState<string | undefined>();
   const [phase, setPhase] = useState<SessionPhase>('idle');
@@ -38,6 +41,8 @@ export function useViewerController(settings: AppSettings) {
   const cameraPeerIdRef = useRef<string | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const getTokenRef = useRef(getAccessToken);
+  getTokenRef.current = getAccessToken;
 
   const requestRestart = useCallback(() => {
     if (restartTimerRef.current) return;
@@ -149,7 +154,7 @@ export function useViewerController(settings: AppSettings) {
         baseUrl: current.signalingUrl,
         role: 'viewer',
         cameraId: target,
-        token: current.token,
+        getToken: () => getTokenRef.current(),
         clientId: createClientId('view'),
         deviceId: current.deviceId || undefined,
         onStatus: (status, detail) => {

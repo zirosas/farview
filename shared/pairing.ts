@@ -1,38 +1,47 @@
 /**
- * FarView pairing protocol (v1).
+ * FarView pairing protocol (v2).
  *
  * Shared between the React Native app and the Cloudflare Worker. Like
  * protocol.ts this file stays dependency-free and must not reference DOM or
  * React Native globals.
  *
  * Flow:
- *   1. Camera device registers itself and creates a pairing session
- *      (QR token + 6-digit code, 5 minutes, single-use).
- *   2. Viewer claims the session with the token (QR) or the code.
- *   3. Camera approves or rejects the pending request.
- *   4. Approval atomically records a device pairing; the camera's signaling
- *      room id is then only accessible to paired viewer devices.
+ *   1. Camera opens a pairing session (5 minutes, single-use) and shows a QR
+ *      token plus a 6-digit code. Unregistered cameras authenticate the
+ *      session with a locally generated camera secret; registered cameras use
+ *      their device token instead.
+ *   2. A signed-in viewer claims the session with the token (QR) or the code.
+ *      The session is bound to the viewer's home.
+ *   3. The camera approves or rejects the request. Approval creates the camera
+ *      device in the viewer's home and (on first pairing) issues a device
+ *      token that the camera stores in secure storage.
+ *   4. Live access is checked against the viewer's Supabase session and home
+ *      membership; camera sockets are checked against the device token.
  */
 
-export const PAIRING_PROTOCOL_VERSION = 1;
+export const PAIRING_PROTOCOL_VERSION = 2;
 
 /** Pairing session lifetime. */
 export const PAIRING_SESSION_TTL_MS = 5 * 60_000;
 
-/** Maximum attempts to guess the 6-digit code per session. */
+/** Maximum successful claims attempted per session. */
 export const PAIRING_MAX_ATTEMPTS = 5;
 
-/** Rate limit: claims per viewer device per window. */
+/** Rate limit: failed claims per user per window. */
 export const PAIRING_RATE_LIMIT = {
-  max: 20,
-  windowMs: 15 * 60_000,
+  max: 10,
+  windowMs: 10 * 60_000,
+} as const;
+
+/** Rate limit: pairing sessions opened per IP per window. */
+export const PAIRING_OPEN_RATE_LIMIT = {
+  max: 30,
+  windowMs: 60 * 60_000,
 } as const;
 
 export type PairingStatus =
   | 'waiting'
-  | 'validating'
   | 'pending-approval'
-  | 'pairing'
   | 'paired'
   | 'expired'
   | 'rejected'
@@ -42,23 +51,28 @@ export type PairingStatus =
 export type DeviceType = 'camera' | 'viewer';
 
 export interface DeviceRecord {
+  /** Server-side device id (uuid). */
   id: string;
+  /** Stable per-install id generated on the phone (`dev-...`). */
+  clientId: string;
   name: string;
-  type: DeviceType;
+  mode: DeviceType;
   platform: string;
   /** Signaling room id for camera devices. */
   cameraId: string | null;
-  lastSeenAt: number;
+  /** Live signaling presence at the time of the request. */
+  online: boolean;
+  lastSeenAt: number | null;
   createdAt: number;
 }
 
-/** A camera as seen from a paired viewer. */
+/** A camera as seen from a signed-in viewer. */
 export interface PairedCamera {
+  /** Device id, used for removal/rename. */
   pairingId: string;
   cameraDeviceId: string;
   cameraId: string;
   name: string;
-  /** Room online status at the time of the request. */
   online: boolean;
   pairedAt: number;
 }
@@ -68,12 +82,12 @@ export interface PairingSessionView {
   status: PairingStatus;
   expiresAt: number;
   createdAt: number;
-  /** Present once a viewer has claimed the session. */
+  /** Signed-in viewer that claimed the session. */
   requestedBy: string | null;
   requestedViewerName: string | null;
   /** Camera room id — participants only. */
   cameraId: string | null;
-  cameraDeviceId: string;
+  cameraDeviceId: string | null;
   cameraDeviceName: string | null;
 }
 
@@ -81,19 +95,24 @@ export interface PairingSessionView {
 // API payloads
 // ---------------------------------------------------------------------------
 
-export interface RegisterDeviceRequest {
-  deviceId: string;
+/** Open a pairing session from an unregistered camera. */
+export interface OpenSessionRequest {
+  cameraId: string;
+  clientId: string;
   name: string;
-  type: DeviceType;
+  /** Camera-generated secret proving it owns the session until approval. */
+  cameraSecret: string;
+}
+
+/** Register/update the signed-in device (viewer row). */
+export interface RegisterDeviceRequest {
+  clientId: string;
+  name: string;
   platform: string;
 }
 
 export interface RegisterDeviceResponse {
   device: DeviceRecord;
-}
-
-export interface CreateSessionRequest {
-  cameraDeviceId: string;
 }
 
 export interface CreateSessionResponse {
@@ -109,7 +128,6 @@ export interface ClaimSessionRequest {
   token?: string;
   /** 6-digit pairing code. */
   code?: string;
-  viewerDeviceId: string;
   viewerName: string;
 }
 
@@ -121,20 +139,15 @@ export interface GetSessionResponse {
   session: PairingSessionView;
 }
 
-export interface ApproveSessionRequest {
-  cameraDeviceId: string;
-}
-
 export interface ApproveSessionResponse {
   session: PairingSessionView;
-  pairing: {
-    id: string;
-    cameraDeviceId: string;
-    viewerDeviceId: string;
-  };
+  device: DeviceRecord;
+  /** Returned once, on first registration only. */
+  deviceToken?: string;
 }
 
 export interface ListDevicesResponse {
+  devices: DeviceRecord[];
   cameras: PairedCamera[];
 }
 
@@ -143,6 +156,7 @@ export interface PairingErrorBody {
   code?:
     | 'invalid-request'
     | 'unauthorized'
+    | 'forbidden'
     | 'not-found'
     | 'expired'
     | 'already-used'
@@ -150,7 +164,10 @@ export interface PairingErrorBody {
     | 'rate-limited'
     | 'already-claimed'
     | 'invalid-state'
-    | 'conflict';
+    | 'no-home'
+    | 'conflict'
+    | 'network'
+    | 'unavailable';
   message?: string;
   retryAfterMs?: number;
 }
@@ -162,9 +179,7 @@ export interface PairingErrorBody {
 export function isPairingStatus(value: unknown): value is PairingStatus {
   return (
     value === 'waiting' ||
-    value === 'validating' ||
     value === 'pending-approval' ||
-    value === 'pairing' ||
     value === 'paired' ||
     value === 'expired' ||
     value === 'rejected' ||
@@ -177,10 +192,27 @@ export function isDeviceType(value: unknown): value is DeviceType {
   return value === 'camera' || value === 'viewer';
 }
 
-const DEVICE_ID_RE = /^[a-zA-Z0-9-]{8,64}$/;
+const CLIENT_ID_RE = /^dev-[a-z0-9]{6,40}$/;
+const CAMERA_ID_RE = /^cam-[a-z0-9]{6,40}$/;
 
 export function isValidDeviceId(value: unknown): value is string {
-  return typeof value === 'string' && DEVICE_ID_RE.test(value);
+  return typeof value === 'string' && CLIENT_ID_RE.test(value);
+}
+
+export function isValidCameraId(value: unknown): value is string {
+  return typeof value === 'string' && CAMERA_ID_RE.test(value);
+}
+
+/** Camera device token: `fvd_<uuid>.<base64url secret>`. */
+const DEVICE_TOKEN_RE = /^fvd_([0-9a-f-]{36})\.([A-Za-z0-9_-]{20,64})$/;
+
+export function parseDeviceToken(
+  value: unknown,
+): { deviceId: string; secret: string } | null {
+  if (typeof value !== 'string') return null;
+  const match = DEVICE_TOKEN_RE.exec(value);
+  if (!match) return null;
+  return { deviceId: match[1]!, secret: match[2]! };
 }
 
 /** 6-digit pairing code. */

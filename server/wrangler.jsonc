@@ -11,18 +11,18 @@
     "HEARTBEAT_TIMEOUT_MS": "30000",
     // Maximum lifetime of a viewer session (0 disables the limit).
     "SESSION_MAX_MS": "1800000"
-    // Device pairing is the only camera registration path. The legacy
-    // CAMERA_ID / CAMERA_IDS allowlist vars are no longer set in production.
+    // Secrets (wrangler secret put):
+    //   SUPABASE_URL
+    //   SUPABASE_SERVICE_ROLE_KEY
+    //   SUPABASE_ANON_KEY (optional, token verification fallback)
+    //   SUPABASE_JWT_SECRET (optional, HS256 projects)
+    //   PAIRING_SECRET (optional, dedicated pairing code HMAC key)
   },
   "durable_objects": {
     "bindings": [
       {
         "name": "ROOMS",
         "class_name": "Room"
-      },
-      {
-        "name": "PAIRING",
-        "class_name": "PairingRegistry"
       }
     ]
   },

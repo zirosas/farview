@@ -1,27 +1,21 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect } from 'react';
+import React from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AuthLinkHandler, AuthProvider, useAuth } from '../src/auth/AuthProvider';
 import { SettingsProvider, useSettings } from '../src/settings';
 import { DevicesProvider } from '../src/state/devices';
 import { ViewerProvider } from '../src/state/viewer';
 import { ThemeProvider, useTheme } from '../src/theme';
-import * as Linking from 'expo-linking';
 
 function RootNavigator() {
   const { ready, settings } = useSettings();
+  const { ready: authReady, getAccessToken } = useAuth();
   const { dark, colors } = useTheme();
 
-  // Temporary deep-link diagnostics (removed after pairing verification).
-  useEffect(() => {
-    Linking.getInitialURL()
-      .then((url) => console.log('FARVIEW initialURL:', url))
-      .catch(() => {});
-  }, []);
-
-  if (!ready) {
+  if (!ready || !authReady) {
     return (
       <View style={[styles.loading, { backgroundColor: colors.bg }]}>
         <ActivityIndicator color={colors.primary} size="large" />
@@ -31,7 +25,8 @@ function RootNavigator() {
 
   return (
     <DevicesProvider>
-      <ViewerProvider settings={settings}>
+      <ViewerProvider settings={settings} getAccessToken={getAccessToken}>
+        <AuthLinkHandler />
         <StatusBar style={dark ? 'light' : 'dark'} />
         <Stack
           screenOptions={{
@@ -50,7 +45,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <SettingsProvider>
         <ThemeProvider>
-          <RootNavigator />
+          <AuthProvider>
+            <RootNavigator />
+          </AuthProvider>
         </ThemeProvider>
       </SettingsProvider>
     </SafeAreaProvider>

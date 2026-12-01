@@ -6,11 +6,10 @@ export default defineConfig({
     cloudflareTest({
       wrangler: { configPath: './wrangler.jsonc' },
       miniflare: {
-        bindings: {
-          AUTH_TOKEN: 'test-token',
-          // Use unique camera IDs per test so each test gets a fresh Room DO.
-          ALLOW_ANY_CAMERA_ID: 'true',
-        },
+        // No Supabase credentials: tests cover routing and input validation.
+        // The pairing/device integration suite runs against a configured
+        // deployment (see README → Testing).
+        bindings: {},
       },
     }),
   ],
