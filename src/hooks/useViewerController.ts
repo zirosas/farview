@@ -15,6 +15,8 @@ import { useLogger } from './useLogger';
 const RESTART_REQUEST_DELAY_MS = 2_000;
 const RESTART_REQUEST_MIN_INTERVAL_MS = 5_000;
 
+export type ViewerController = ReturnType<typeof useViewerController>;
+
 export function useViewerController(settings: AppSettings) {
   const [signaling, setSignaling] = useState<SignalingStatus>('idle');
   const [signalingDetail, setSignalingDetail] = useState<string | undefined>();
@@ -149,6 +151,7 @@ export function useViewerController(settings: AppSettings) {
         cameraId: target,
         token: current.token,
         clientId: createClientId('view'),
+        deviceId: current.deviceId || undefined,
         onStatus: (status, detail) => {
           setSignaling(status);
           setSignalingDetail(detail);

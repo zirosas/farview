@@ -179,7 +179,9 @@ describe('worker routing', () => {
     });
     expect(response.status).toBe(200);
     const body = (await response.json()) as { cameras: string[] };
-    expect(body.cameras).toEqual(['camera-01', 'camera-02']);
+    // Production no longer sets CAMERA_ID/CAMERA_IDS: pairing is the only
+    // registration path, so the legacy list is empty.
+    expect(body.cameras).toEqual([]);
   });
 
   it('rejects /cameras without a token', async () => {

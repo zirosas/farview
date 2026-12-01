@@ -25,6 +25,8 @@ export interface SignalingClientOptions {
   cameraId: string;
   token: string;
   clientId: string;
+  /** Stable device id, required for pairing-enforced rooms. */
+  deviceId?: string;
   onMessage: (message: ServerMessage) => void;
   onStatus: (status: SignalingStatus, detail?: string) => void;
   onLog: (level: LogLevel, message: string) => void;
@@ -59,7 +61,7 @@ export class SignalingClient {
     let wsUrl = '';
     let urlError: string | null = null;
     try {
-      wsUrl = buildWebSocketUrl(options.baseUrl, options.cameraId);
+      wsUrl = buildWebSocketUrl(options.baseUrl, options.cameraId, options.deviceId);
     } catch (error) {
       urlError = error instanceof Error ? error.message : String(error);
     }

@@ -22,8 +22,14 @@ interface SocketMeta {
   cameraId: string;
   role: Role | 'pending';
   clientId: string;
+  /** Stable app-install device id, when the client provides one. */
+  deviceId: string | null;
   connectedAt: number;
   lastSeen: number;
+}
+
+function cameraIdSupplied(url: URL): boolean {
+  return url.searchParams.has('cameraId');
 }
 
 /**
@@ -44,11 +50,31 @@ export class Room implements DurableObject {
 
   async fetch(request: Request): Promise<Response> {
     const upgrade = request.headers.get('Upgrade');
+    const url = new URL(request.url);
+
+    // Non-upgrade request: room status probe (used by the pairing registry).
     if (upgrade?.toLowerCase() !== 'websocket') {
-      return json({ error: 'expected a WebSocket upgrade' }, 426);
+      if (request.method !== 'GET') {
+        return json({ error: 'expected a WebSocket upgrade' }, 426);
+      }
+      const cameraId = url.searchParams.get('cameraId');
+      if (!cameraId) {
+        return json({ error: 'cameraId is required' }, 400);
+      }
+      return json(
+        {
+          cameraId,
+          cameraOnline: this.peers('camera').length > 0,
+          viewers: this.peers('viewer').length,
+        },
+        200,
+      );
     }
 
-    const url = new URL(request.url);
+    if (!cameraIdSupplied(url)) {
+      return json({ error: 'cameraId is required' }, 400);
+    }
+
     const cameraId = url.searchParams.get('cameraId');
     if (!cameraId) {
       return json({ error: 'cameraId is required' }, 400);
@@ -63,6 +89,7 @@ export class Room implements DurableObject {
       cameraId,
       role: 'pending',
       clientId: '',
+      deviceId: url.searchParams.get('deviceId'),
       connectedAt: now,
       lastSeen: now,
     };
@@ -228,16 +255,22 @@ export class Room implements DurableObject {
       this.reject(ws, 'camera-not-found', 'cameraId does not match the room');
       return;
     }
-    if (!isCameraAllowed(this.env, msg.cameraId)) {
-      this.reject(ws, 'camera-not-found', 'unknown camera');
-      return;
-    }
+    // Room access was already validated by the Worker (/ws route) against the
+    // legacy allowlist or the pairing registry; pairing enforcement for
+    // registered cameras happens in enforcePairing below.
     if (!this.env.AUTH_TOKEN) {
       this.reject(ws, 'server-misconfigured', 'AUTH_TOKEN is not set');
       return;
     }
     if (!tokensMatch(msg.token, this.env.AUTH_TOKEN)) {
       this.reject(ws, 'unauthorized', 'invalid token');
+      return;
+    }
+
+    // Pairing enforcement: cameras registered through device pairing only
+    // accept their own camera device, and viewers must hold an active
+    // pairing. Unregistered rooms keep the legacy allowlist behaviour.
+    if (!(await this.enforcePairing(ws, meta, msg))) {
       return;
     }
 
@@ -303,6 +336,73 @@ export class Room implements DurableObject {
     }
 
     await this.ensureAlarm();
+  }
+
+  private async enforcePairing(
+    ws: WebSocket,
+    meta: SocketMeta,
+    msg: HelloMessage,
+  ): Promise<boolean> {
+    const registry = this.env.PAIRING;
+    if (!registry) return true;
+
+    const base = 'https://pairing.do';
+    let registration: {
+      device?: {
+        id: string;
+        name: string;
+        type: string;
+        cameraId: string | null;
+      };
+    };
+    try {
+      const response = await registry
+        .get(registry.idFromName('primary'))
+        .fetch(
+          `${base}/camera-by-room/${encodeURIComponent(meta.cameraId)}`,
+        );
+      if (response.status === 404) return true; // legacy allowlist camera
+      if (!response.ok) {
+        this.reject(ws, 'server-misconfigured', 'pairing registry unavailable');
+        return false;
+      }
+      registration = (await response.json()) as typeof registration;
+    } catch {
+      this.reject(ws, 'server-misconfigured', 'pairing registry unavailable');
+      return false;
+    }
+
+    const device = registration.device;
+    if (!device || device.type !== 'camera') return true;
+
+    if (msg.role === 'camera') {
+      if (meta.deviceId !== device.id) {
+        this.reject(ws, 'unauthorized', 'not the paired camera device');
+        return false;
+      }
+      return true;
+    }
+
+    if (!meta.deviceId) {
+      this.reject(ws, 'unauthorized', 'viewer device id is required');
+      return false;
+    }
+    const accessUrl = new URL(`${base}/access`);
+    accessUrl.searchParams.set('cameraId', meta.cameraId);
+    accessUrl.searchParams.set('viewerDeviceId', meta.deviceId);
+    const accessResponse = await registry
+      .get(registry.idFromName('primary'))
+      .fetch(accessUrl.toString());
+    if (!accessResponse.ok) {
+      this.reject(ws, 'server-misconfigured', 'pairing registry unavailable');
+      return false;
+    }
+    const access = (await accessResponse.json()) as { paired?: boolean };
+    if (access.paired !== true) {
+      this.reject(ws, 'unauthorized', 'viewer device is not paired');
+      return false;
+    }
+    return true;
   }
 
   private async onAuthenticatedMessage(

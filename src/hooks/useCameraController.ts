@@ -96,6 +96,7 @@ export function useCameraController(settings: AppSettings) {
       cameraId: settings.cameraId,
       token: settings.token,
       clientId: createClientId('cam'),
+      deviceId: settings.deviceId || undefined,
       onStatus: (status, detail) => {
         setSignaling(status);
         setSignalingDetail(detail);

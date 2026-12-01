@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, font, radius, spacing } from '../theme';
+import { monoFont, useTheme, radius, spacing } from '../theme';
 import type { LogEntry } from '../types';
 import { formatClock } from '../utils/format';
 
@@ -18,20 +18,6 @@ export interface DebugSection {
   rows: DebugRow[];
 }
 
-const toneColor: Record<RowTone, string> = {
-  normal: colors.text,
-  ok: colors.ok,
-  warn: colors.warn,
-  bad: colors.danger,
-};
-
-const logColor: Record<LogEntry['level'], string> = {
-  debug: colors.textFaint,
-  info: colors.textMuted,
-  warn: colors.warn,
-  error: colors.danger,
-};
-
 export function DebugPanel({
   sections,
   logs,
@@ -45,15 +31,44 @@ export function DebugPanel({
   onClear?: () => void;
   maxLogs?: number;
 }) {
+  const { colors } = useTheme();
+
+  const toneColor: Record<RowTone, string> = {
+    normal: colors.text,
+    ok: colors.ok,
+    warn: colors.warn,
+    bad: colors.danger,
+  };
+
+  const logColor: Record<LogEntry['level'], string> = {
+    debug: colors.textFaint,
+    info: colors.textMuted,
+    warn: colors.warn,
+    error: colors.danger,
+  };
+
   return (
-    <View style={styles.panel}>
+    <View
+      style={[
+        styles.panel,
+        { backgroundColor: colors.panelAlt, borderColor: colors.border },
+      ]}
+    >
       <View style={styles.panelHeader}>
-        <Text style={styles.panelTitle}>Diagnostics</Text>
+        <Text style={[styles.panelTitle, { color: colors.textFaint }]}>
+          Diagnostics
+        </Text>
         <View style={styles.actions}>
           {onShare ? (
             <Pressable onPress={onShare} hitSlop={8}>
               {({ pressed }) => (
-                <Text style={[styles.action, pressed && styles.pressed]}>
+                <Text
+                  style={[
+                    styles.action,
+                    { color: colors.primary },
+                    pressed && styles.pressed,
+                  ]}
+                >
                   Share
                 </Text>
               )}
@@ -62,7 +77,13 @@ export function DebugPanel({
           {onClear ? (
             <Pressable onPress={onClear} hitSlop={8}>
               {({ pressed }) => (
-                <Text style={[styles.action, pressed && styles.pressed]}>
+                <Text
+                  style={[
+                    styles.action,
+                    { color: colors.primary },
+                    pressed && styles.pressed,
+                  ]}
+                >
                   Clear
                 </Text>
               )}
@@ -73,10 +94,15 @@ export function DebugPanel({
 
       {sections.map((section) => (
         <View key={section.title} style={styles.section}>
-          <Text style={styles.sectionTitle}>{section.title}</Text>
+          <Text style={[styles.sectionTitle, { color: colors.textFaint }]}>
+            {section.title}
+          </Text>
           {section.rows.map((row) => (
             <View key={`${section.title}-${row.label}`} style={styles.row}>
-              <Text style={styles.rowLabel} numberOfLines={1}>
+              <Text
+                style={[styles.rowLabel, { color: colors.textMuted }]}
+                numberOfLines={1}
+              >
                 {row.label}
               </Text>
               <Text
@@ -94,13 +120,19 @@ export function DebugPanel({
       ))}
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Log</Text>
+        <Text style={[styles.sectionTitle, { color: colors.textFaint }]}>
+          Log
+        </Text>
         {logs.length === 0 ? (
-          <Text style={styles.emptyLog}>No events yet</Text>
+          <Text style={[styles.emptyLog, { color: colors.textFaint }]}>
+            No events yet
+          </Text>
         ) : (
           logs.slice(0, maxLogs).map((entry) => (
             <View key={entry.id} style={styles.logRow}>
-              <Text style={styles.logTime}>{formatClock(entry.at)}</Text>
+              <Text style={[styles.logTime, { color: colors.textFaint }]}>
+                {formatClock(entry.at)}
+              </Text>
               <Text
                 style={[styles.logText, { color: logColor[entry.level] }]}
                 numberOfLines={2}
@@ -117,8 +149,6 @@ export function DebugPanel({
 
 const styles = StyleSheet.create({
   panel: {
-    backgroundColor: colors.panel,
-    borderColor: colors.border,
     borderWidth: 1,
     borderRadius: radius.md,
     padding: spacing.md,
@@ -130,10 +160,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   panelTitle: {
-    color: colors.text,
-    fontSize: 13,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 1,
     textTransform: 'uppercase',
   },
   actions: {
@@ -141,11 +170,8 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   action: {
-    color: colors.accent,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
+    fontSize: 12,
+    fontWeight: '700',
   },
   pressed: {
     opacity: 0.6,
@@ -154,7 +180,6 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   sectionTitle: {
-    color: colors.textFaint,
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1.1,
@@ -168,18 +193,16 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   rowLabel: {
-    color: colors.textMuted,
     fontSize: 11,
     flexShrink: 1,
   },
   rowValue: {
-    fontFamily: font.mono,
+    fontFamily: monoFont,
     fontSize: 11,
     textAlign: 'right',
     flexShrink: 1,
   },
   emptyLog: {
-    color: colors.textFaint,
     fontSize: 11,
   },
   logRow: {
@@ -188,13 +211,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   logTime: {
-    color: colors.textFaint,
-    fontFamily: font.mono,
+    fontFamily: monoFont,
     fontSize: 10,
     lineHeight: 15,
   },
   logText: {
-    fontFamily: font.mono,
+    fontFamily: monoFont,
     fontSize: 10,
     lineHeight: 15,
     flex: 1,

@@ -8,7 +8,8 @@ import {
   type KeyboardTypeOptions,
 } from 'react-native';
 
-import { colors, font, radius, spacing } from '../theme';
+import { Icon } from './Icon';
+import { useTheme, radius, spacing } from '../theme';
 
 interface FieldProps {
   label: string;
@@ -23,6 +24,7 @@ interface FieldProps {
   multiline?: boolean;
   editable?: boolean;
   accessory?: React.ReactNode;
+  error?: boolean;
 }
 
 export function Field({
@@ -38,11 +40,13 @@ export function Field({
   multiline = false,
   editable = true,
   accessory,
+  error = false,
 }: FieldProps) {
+  const { colors } = useTheme();
   return (
     <View style={styles.wrapper}>
       <View style={styles.labelRow}>
-        <Text style={styles.label}>{label}</Text>
+        <Text style={[styles.label, { color: colors.textMuted }]}>{label}</Text>
         {accessory}
       </View>
       <TextInput
@@ -52,6 +56,11 @@ export function Field({
         placeholderTextColor={colors.textFaint}
         style={[
           styles.input,
+          {
+            backgroundColor: colors.panelAlt,
+            borderColor: error ? colors.danger : colors.border,
+            color: colors.text,
+          },
           multiline && styles.multiline,
           !editable && styles.readonly,
         ]}
@@ -61,9 +70,18 @@ export function Field({
         autoCorrect={autoCorrect}
         multiline={multiline}
         editable={editable}
-        selectionColor={colors.accent}
+        selectionColor={colors.primary}
       />
-      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+      {hint ? (
+        <View style={styles.hintRow}>
+          {error ? (
+            <Icon name="alert" size={12} color={colors.danger} />
+          ) : null}
+          <Text style={[styles.hint, { color: error ? colors.danger : colors.textFaint }]}>
+            {hint}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -75,10 +93,17 @@ export function TextButton({
   title: string;
   onPress: () => void;
 }) {
+  const { colors } = useTheme();
   return (
     <Pressable onPress={onPress} hitSlop={8}>
       {({ pressed }) => (
-        <Text style={[styles.textButton, pressed && styles.pressed]}>
+        <Text
+          style={[
+            styles.textButton,
+            { color: colors.primary },
+            pressed && styles.pressed,
+          ]}
+        >
           {title}
         </Text>
       )}
@@ -96,22 +121,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   label: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: 0.4,
   },
   input: {
-    backgroundColor: colors.panelAlt,
-    borderColor: colors.border,
     borderWidth: 1,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: 11,
-    color: colors.text,
+    paddingVertical: 12,
     fontSize: 14,
-    fontFamily: font.mono,
   },
   multiline: {
     minHeight: 80,
@@ -120,17 +139,19 @@ const styles = StyleSheet.create({
   readonly: {
     opacity: 0.6,
   },
+  hintRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 5,
+  },
   hint: {
-    color: colors.textFaint,
     fontSize: 11,
     lineHeight: 15,
+    flex: 1,
   },
   textButton: {
-    color: colors.accent,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
   },
   pressed: {
     opacity: 0.6,

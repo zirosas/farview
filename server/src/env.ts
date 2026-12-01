@@ -1,5 +1,7 @@
 export interface Env {
   ROOMS: DurableObjectNamespace;
+  /** Device pairing registry (single logical instance). */
+  PAIRING?: DurableObjectNamespace;
   /** Fixed camera ID accepted by this deployment. */
   CAMERA_ID?: string;
   /**
@@ -9,6 +11,8 @@ export interface Env {
   CAMERA_IDS?: string;
   /** Shared auth token, provided with `wrangler secret put AUTH_TOKEN`. */
   AUTH_TOKEN: string;
+  /** Optional dedicated secret for pairing code hashing. */
+  PAIRING_SECRET?: string;
   /** Close sockets that have been silent for this long. Default 30000. */
   HEARTBEAT_TIMEOUT_MS?: string;
   /** Maximum viewer session lifetime in ms. 0 disables. Default 1800000. */

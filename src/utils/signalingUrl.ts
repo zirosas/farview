@@ -7,7 +7,11 @@
  *   http://192.168.1.10:8787
  *   wss://farview.example.workers.dev/ws
  */
-export function buildWebSocketUrl(base: string, cameraId: string): string {
+export function buildWebSocketUrl(
+  base: string,
+  cameraId: string,
+  deviceId?: string,
+): string {
   let value = base.trim();
   if (!value) {
     throw new Error('Signaling URL is empty');
@@ -30,8 +34,11 @@ export function buildWebSocketUrl(base: string, cameraId: string): string {
     value = `${value}/ws`;
   }
 
-  const separator = value.includes('?') ? '&' : '?';
-  return `${value}${separator}cameraId=${encodeURIComponent(cameraId)}`;
+  const params: string[] = [`cameraId=${encodeURIComponent(cameraId)}`];
+  if (deviceId && deviceId.trim()) {
+    params.push(`deviceId=${encodeURIComponent(deviceId.trim())}`);
+  }
+  return `${value}?${params.join('&')}`;
 }
 
 /** Human-friendly form for display: no /ws suffix, no query string. */

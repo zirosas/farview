@@ -8,7 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { colors, radius, spacing } from '../theme';
+import { useTheme, radius, spacing } from '../theme';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
 
@@ -31,7 +31,34 @@ export function Button({
   style,
   compact = false,
 }: ButtonProps) {
+  const { colors } = useTheme();
   const isDisabled = disabled || loading;
+
+  const variantStyles: Record<ButtonVariant, ViewStyle> = {
+    primary: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    secondary: {
+      backgroundColor: colors.panel,
+      borderColor: colors.borderStrong,
+    },
+    danger: {
+      backgroundColor: colors.dangerSoft,
+      borderColor: colors.danger,
+    },
+    ghost: {
+      backgroundColor: 'transparent',
+      borderColor: colors.border,
+    },
+  };
+
+  const labelColor: Record<ButtonVariant, string> = {
+    primary: colors.onPrimary,
+    secondary: colors.text,
+    danger: colors.danger,
+    ghost: colors.textMuted,
+  };
 
   return (
     <Pressable
@@ -49,12 +76,9 @@ export function Button({
       ]}
     >
       {loading ? (
-        <ActivityIndicator
-          size="small"
-          color={variant === 'primary' ? colors.bg : colors.text}
-        />
+        <ActivityIndicator size="small" color={labelColor[variant]} />
       ) : (
-        <Text style={[styles.label, labelStyles[variant]]}>{title}</Text>
+        <Text style={[styles.label, { color: labelColor[variant] }]}>{title}</Text>
       )}
     </Pressable>
   );
@@ -62,7 +86,7 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 46,
+    minHeight: 48,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.md,
     alignItems: 'center',
@@ -70,7 +94,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   compact: {
-    minHeight: 36,
+    minHeight: 38,
     paddingHorizontal: spacing.md,
   },
   pressed: {
@@ -85,29 +109,3 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
 });
-
-const variantStyles: Record<ButtonVariant, ViewStyle> = {
-  primary: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  secondary: {
-    backgroundColor: colors.panel,
-    borderColor: colors.borderStrong,
-  },
-  danger: {
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.danger,
-  },
-  ghost: {
-    backgroundColor: 'transparent',
-    borderColor: colors.border,
-  },
-};
-
-const labelStyles: Record<ButtonVariant, { color: string }> = {
-  primary: { color: colors.bg },
-  secondary: { color: colors.text },
-  danger: { color: colors.danger },
-  ghost: { color: colors.textMuted },
-};

@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { colors, radius, spacing } from '../theme';
+import { useTheme, spacing } from '../theme';
 
 interface ScreenProps {
   title: string;
@@ -20,6 +20,8 @@ interface ScreenProps {
   children: React.ReactNode;
   scroll?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
+  /** Remove vertical safe edges (used inside layouts that already handle them). */
+  safeEdges?: Array<'top' | 'bottom' | 'left' | 'right'>;
 }
 
 export function Screen({
@@ -30,7 +32,9 @@ export function Screen({
   children,
   scroll = true,
   contentStyle,
+  safeEdges = ['top', 'bottom', 'left', 'right'],
 }: ScreenProps) {
+  const { colors } = useTheme();
   const content = scroll ? (
     <ScrollView
       style={styles.flex}
@@ -45,7 +49,7 @@ export function Screen({
   );
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]} edges={safeEdges}>
       <View style={styles.header}>
         {onBack ? (
           <Pressable
@@ -53,19 +57,24 @@ export function Screen({
             hitSlop={12}
             style={({ pressed }) => [
               styles.back,
+              { backgroundColor: colors.panel, borderColor: colors.border },
               pressed && { opacity: 0.6 },
             ]}
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
-            <Text style={styles.backGlyph}>‹</Text>
+            <Text style={[styles.backGlyph, { color: colors.text }]}>‹</Text>
           </Pressable>
         ) : (
           <View style={styles.backSpacer} />
         )}
         <View style={styles.headerText}>
-          {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
-          <Text style={styles.title} numberOfLines={1}>
+          {eyebrow ? (
+            <Text style={[styles.eyebrow, { color: colors.primary }]}>
+              {eyebrow}
+            </Text>
+          ) : null}
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
             {title}
           </Text>
         </View>
@@ -79,7 +88,6 @@ export function Screen({
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: colors.bg,
   },
   flex: {
     flex: 1,
@@ -88,25 +96,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.md,
     paddingBottom: spacing.md,
     gap: spacing.sm,
   },
   back: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.sm,
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.panel,
     borderWidth: 1,
-    borderColor: colors.border,
   },
   backSpacer: {
-    width: 34,
+    width: 36,
   },
   backGlyph: {
-    color: colors.text,
     fontSize: 26,
     lineHeight: 28,
     marginTop: -2,
@@ -116,22 +121,20 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   eyebrow: {
-    color: colors.accent,
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1.4,
     textTransform: 'uppercase',
   },
   title: {
-    color: colors.text,
-    fontSize: 19,
+    fontSize: 20,
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
   },
   right: {
     alignItems: 'flex-end',
     justifyContent: 'center',
-    minWidth: 34,
+    minWidth: 36,
   },
   scrollContent: {
     paddingHorizontal: spacing.lg,

@@ -7,20 +7,22 @@
     "enabled": true
   },
   "vars": {
-    // Default camera ID. Override per environment if needed.
-    "CAMERA_ID": "camera-01",
-    // Comma-separated list of camera IDs accepted by this deployment.
-    "CAMERA_IDS": "camera-01,camera-02",
     // Close a socket that has not sent anything for this long.
     "HEARTBEAT_TIMEOUT_MS": "30000",
     // Maximum lifetime of a viewer session (0 disables the limit).
     "SESSION_MAX_MS": "1800000"
+    // Device pairing is the only camera registration path. The legacy
+    // CAMERA_ID / CAMERA_IDS allowlist vars are no longer set in production.
   },
   "durable_objects": {
     "bindings": [
       {
         "name": "ROOMS",
         "class_name": "Room"
+      },
+      {
+        "name": "PAIRING",
+        "class_name": "PairingRegistry"
       }
     ]
   },
@@ -28,6 +30,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["Room"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["PairingRegistry"]
     }
   ]
 }

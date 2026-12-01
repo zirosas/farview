@@ -18,6 +18,7 @@ import {
   DEFAULT_TURN_URL,
   DEFAULT_TURN_USERNAME,
 } from './config';
+import { loadDeviceIdentity } from './pairing/device';
 
 const STORAGE_KEY = 'farview.settings.v1';
 
@@ -30,6 +31,12 @@ export interface AppSettings {
   turnUsername: string;
   turnCredential: string;
   forceRelay: boolean;
+  /** Stable per-install device id, used for device pairing. */
+  deviceId: string;
+  /** Human-readable device name (this phone). */
+  deviceName: string;
+  /** Camera device id after camera-side pairing. */
+  cameraDeviceId: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -41,6 +48,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   turnUsername: DEFAULT_TURN_USERNAME,
   turnCredential: DEFAULT_TURN_CREDENTIAL,
   forceRelay: DEFAULT_FORCE_RELAY,
+  deviceId: '',
+  deviceName: '',
+  cameraDeviceId: '',
 };
 
 interface SettingsContextValue {
@@ -74,6 +84,9 @@ function sanitize(value: unknown): AppSettings {
       typeof raw.forceRelay === 'boolean'
         ? raw.forceRelay
         : DEFAULT_SETTINGS.forceRelay,
+    deviceId: asString(raw.deviceId, ''),
+    deviceName: asString(raw.deviceName, ''),
+    cameraDeviceId: asString(raw.cameraDeviceId, ''),
   };
 }
 
@@ -83,21 +96,45 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((stored) => {
-        if (!mounted || !stored) return;
+    (async () => {
+      // Ensure the stable device identity is part of settings. Everything is
+      // guarded so `ready` always flips — a failed identity load must never
+      // leave the app stuck on the splash screen.
+      try {
+        const identity = await loadDeviceIdentity();
+        let storedSettings: AppSettings | null = null;
         try {
-          setSettings(sanitize(JSON.parse(stored)));
+          const stored = await AsyncStorage.getItem(STORAGE_KEY);
+          if (stored) {
+            storedSettings = sanitize(JSON.parse(stored));
+          }
         } catch {
-          // Corrupt storage: keep defaults.
+          storedSettings = null;
         }
-      })
-      .catch(() => {
-        // Storage unavailable: keep defaults for this session.
-      })
-      .finally(() => {
+        if (!mounted) return;
+        if (storedSettings) {
+          const next = storedSettings.deviceId
+            ? storedSettings
+            : {
+                ...storedSettings,
+                deviceId: identity.deviceId,
+                deviceName: identity.name,
+              };
+          setSettings(next);
+          AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+        } else {
+          setSettings({
+            ...DEFAULT_SETTINGS,
+            deviceId: identity.deviceId,
+            deviceName: identity.name,
+          });
+        }
+      } catch {
+        if (mounted) setSettings(DEFAULT_SETTINGS);
+      } finally {
         if (mounted) setReady(true);
-      });
+      }
+    })();
     return () => {
       mounted = false;
     };

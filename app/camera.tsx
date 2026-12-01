@@ -7,28 +7,31 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import {
+  Pressable,
   ScrollView,
   Share,
   StyleSheet,
+  Switch,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { RTCView } from 'react-native-webrtc';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '../src/components/Button';
-import {
-  DebugPanel,
-  type DebugRow,
-  type DebugSection,
-} from '../src/components/DebugPanel';
-import { Screen } from '../src/components/Screen';
+import { DebugPanel, type DebugSection } from '../src/components/DebugPanel';
+import { Icon } from '../src/components/Icon';
 import { StatusPill } from '../src/components/StatusPill';
 import { useBattery } from '../src/hooks/useBattery';
 import { useCameraController } from '../src/hooks/useCameraController';
 import { useRtcStats } from '../src/hooks/useRtcStats';
 import { useSettings } from '../src/settings';
-import { colors, font, radius, spacing } from '../src/theme';
+import {
+  forcedDarkTheme,
+  spacing,
+  radius,
+} from '../src/theme';
 import {
   formatBytes,
   formatClock,
@@ -38,16 +41,29 @@ import {
   formatPercent,
   formatResolution,
 } from '../src/utils/format';
-import { phaseView, signalingView } from '../src/utils/status';
+import { batteryState } from '../src/utils/uiState';
+import { displaySignalingUrl } from '../src/utils/signalingUrl';
+import { sessionState, signalingState } from '../src/utils/uiState';
 
+/**
+ * Camera Mode — a standalone, always-dark screen built for long-running
+ * operation. No tab bar, minimal controls: preview, status, screen saver and
+ * stop monitoring.
+ */
 export default function CameraScreen() {
   const router = useRouter();
   const { settings } = useSettings();
   const controller = useCameraController(settings);
   const { width, height } = useWindowDimensions();
   const landscape = width >= height;
-  const battery = useBattery();
+  const t = forcedDarkTheme;
+  const colors = t.colors;
+
+  const { level, charging } = useBattery();
+  const battery = batteryState(level, charging);
   const [now, setNow] = useState(Date.now());
+  const [screenSaver, setScreenSaver] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
 
   useEffect(() => {
     if (!controller.localStream) return;
@@ -86,8 +102,9 @@ export default function CameraScreen() {
     controller.phase !== 'idle',
   );
 
-  const signaling = signalingView(controller.signaling);
-  const session = phaseView(controller.phase);
+  const signaling = signalingState(controller.signaling);
+  const session = sessionState(controller.phase);
+  const streaming = controller.localStream !== null;
   const uptime =
     controller.streamStartedAt === null
       ? null
@@ -117,46 +134,28 @@ export default function CameraScreen() {
     {
       title: 'Connection',
       rows: [
-        {
-          label: 'Signaling',
-          value: signaling.label,
-          tone: signaling.tone === 'ok' ? 'ok' : signaling.tone === 'bad' ? 'bad' : 'warn',
-        },
+        { label: 'Signaling', value: signaling.label },
         { label: 'Session', value: session.label },
         {
           label: 'PeerConnection',
           value: controller.pc?.connectionState ?? '—',
         },
-        {
-          label: 'ICE state',
-          value: controller.pc?.iceConnectionState ?? '—',
-        },
-        {
-          label: 'Path',
-          value:
-            stats.iceType === 'unknown'
-              ? '—'
-              : `${stats.iceType} (${stats.localCandidateType ?? '?'} → ${stats.remoteCandidateType ?? '?'})`,
-          tone: stats.iceType === 'relay' ? 'warn' : 'normal',
-        },
+        { label: 'ICE state', value: controller.pc?.iceConnectionState ?? '—' },
         { label: 'Connect time', value: formatMs(controller.connectionTimeMs) },
         { label: 'Stream uptime', value: formatDuration(uptime) },
         { label: 'Viewer', value: controller.viewerId ?? '—' },
+        {
+          label: 'Server',
+          value: displaySignalingUrl(settings.signalingUrl) || '—',
+        },
       ],
     },
     {
       title: 'Media · send',
       rows: [
         {
-          label: 'Target',
-          value: '1280×720 · 15 fps · 500 kbps',
-        },
-        {
           label: 'Camera actual',
-          value: formatResolution(
-            localSettings?.width,
-            localSettings?.height,
-          ),
+          value: formatResolution(localSettings?.width, localSettings?.height),
         },
         { label: 'FPS', value: stats.fps === null ? '—' : stats.fps.toFixed(1) },
         { label: 'Bitrate', value: formatKbps(stats.bitrateKbps) },
@@ -173,58 +172,109 @@ export default function CameraScreen() {
     {
       title: 'Device',
       rows: [
-        {
-          label: 'Battery',
-          value:
-            battery.level === null
-              ? '—'
-              : `${Math.round(battery.level * 100)}%${battery.charging ? ' ⚡' : ''}`,
-        },
+        { label: 'Battery', value: battery.label },
         {
           label: 'Camera permission',
           value: controller.permission,
-          tone: controller.permission === 'denied' ? 'bad' : 'normal',
         },
-        { label: 'ICE', value: controller.iceSummary },
       ],
     },
   ];
 
   return (
     <>
-      <StatusBar style="light" />
-      <Screen
-        title="Camera"
-        eyebrow="Broadcast mode"
-        onBack={() => router.back()}
-        right={<StatusPill label={signaling.label} tone={signaling.tone} />}
-        scroll={false}
-        contentStyle={styles.screenContent}
+      <StatusBar style="light" hidden={screenSaver} />
+      <SafeAreaView
+        style={[styles.safe, { backgroundColor: colors.bg }]}
+        edges={['top', 'bottom', 'left', 'right']}
       >
-        <View style={[styles.body, !landscape && styles.bodyPortrait]}>
-          <View style={styles.left}>
-            <View style={styles.stage}>
+        <View style={styles.flex}>
+          {/* Top status bar */}
+          <View style={[styles.statusRow, { paddingHorizontal: spacing.lg }]}>
+            <View style={styles.statusRowLeft}>
+              <StatusPill
+                label={streaming ? 'Monitoring' : 'Standby'}
+                tone={streaming ? 'live' : 'neutral'}
+                icon={streaming ? 'eye' : 'power'}
+                pulse={streaming}
+              />
+              <StatusPill
+                label={battery.label}
+                tone={battery.tone}
+                icon={battery.icon}
+              />
+            </View>
+            <View style={styles.statusRowRight}>
+              <Text style={[styles.uptime, { color: colors.textMuted }]}>
+                {formatDuration(uptime)}
+              </Text>
+              <Button
+                title="Pair QR"
+                variant="ghost"
+                compact
+                onPress={() => router.push('/camera-pair')}
+              />
+            </View>
+          </View>
+
+          {/* Preview */}
+          <View style={[styles.flex, landscape ? undefined : styles.bodyPortrait]}>
+            <View style={[styles.stage, { marginHorizontal: spacing.lg }]}>
               {controller.localStream ? (
-                <RTCView
-                  streamURL={controller.localStream.toURL()}
-                  style={StyleSheet.absoluteFill}
-                  objectFit="cover"
-                  mirror={false}
-                />
+                <>
+                  <RTCView
+                    streamURL={controller.localStream.toURL()}
+                    style={StyleSheet.absoluteFill}
+                    objectFit="cover"
+                    mirror={false}
+                  />
+                  {/* Screen saver: dims the preview to save attention/power. */}
+                  <Pressable
+                    style={[
+                      styles.screenSaverOverlay,
+                      { opacity: screenSaver ? 0.94 : 0 },
+                    ]}
+                    onPress={() => setScreenSaver(false)}
+                    accessibilityLabel="Wake from screen saver"
+                  >
+                    <View style={styles.screenSaverContent} pointerEvents="none">
+                      <Text style={[styles.screenSaverClock, { color: colors.text }]}>
+                        {formatClock(now)}
+                      </Text>
+                      <Text
+                        style={[styles.screenSaverMeta, { color: colors.textMuted }]}
+                      >
+                        Monitoring · {formatDuration(uptime)}
+                      </Text>
+                    </View>
+                  </Pressable>
+                </>
               ) : (
                 <View style={styles.standby}>
-                  <Text style={styles.standbyLabel}>STANDBY</Text>
-                  <Text style={styles.standbyTitle}>
+                  <View style={[styles.standbyIcon, { backgroundColor: colors.panel }]}>
+                    <Icon
+                      name={session.icon}
+                      size={28}
+                      color={
+                        session.tone === 'bad'
+                          ? colors.danger
+                          : session.tone === 'warn'
+                            ? colors.warn
+                            : colors.textFaint
+                      }
+                    />
+                  </View>
+                  <Text style={[styles.standbyTitle, { color: colors.text }]}>
                     {controller.phase === 'failed'
                       ? 'Camera unavailable'
                       : controller.signaling === 'error'
                         ? 'Signaling unavailable'
                         : 'Waiting for a viewer'}
                   </Text>
-                  <Text style={styles.standbyBody}>
+                  <Text style={[styles.standbyBody, { color: colors.textMuted }]}>
                     {controller.phase === 'failed'
                       ? controller.phaseDetail ??
-                        'The camera could not be started.'
+                        'The camera could not be started. Retry below.'
                       : controller.signaling === 'error'
                         ? controller.signalingDetail ??
                           'Check the Worker URL, Camera ID and auth token.'
@@ -246,103 +296,149 @@ export default function CameraScreen() {
                       compact
                     />
                   ) : null}
-                  <Text style={styles.standbyId}>
-                    CAMERA ID · {settings.cameraId}
+                  <Text style={[styles.standbyId, { color: colors.textFaint }]}>
+                    Pairing code · {settings.cameraId}
                   </Text>
                 </View>
               )}
 
-              <View style={styles.stageTop}>
-                <StatusPill label={session.label} tone={session.tone} />
-                <View style={styles.badges}>
-                  <Text style={styles.badge}>720p</Text>
-                  <Text style={styles.badge}>15 fps</Text>
-                  <Text style={styles.badge}>500 kbps</Text>
-                  <Text style={styles.badgeMuted}>AUDIO OFF</Text>
-                </View>
-              </View>
-
-              {controller.localStream ? (
-                <View style={styles.stageBottom}>
-                  <Text style={styles.overlayText}>
-                    {controller.viewerId
-                      ? `VIEWER ${controller.viewerId.slice(-10)}`
-                      : 'NO VIEWER'}
-                  </Text>
-                  <Text style={styles.overlayText}>
-                    {formatDuration(uptime)}
-                  </Text>
-                  <Text style={styles.overlayText}>
-                    {stats.iceType.toUpperCase()}
-                  </Text>
-                  <Text style={styles.overlayText}>
+              {!screenSaver && streaming ? (
+                <View style={styles.stageTop} pointerEvents="none">
+                  <StatusPill
+                    label={controller.viewerId ? 'Viewer connected' : 'No viewer'}
+                    tone={controller.viewerId ? 'live' : 'neutral'}
+                    icon={controller.viewerId ? 'eye' : 'power'}
+                    pulse={Boolean(controller.viewerId)}
+                  />
+                  <Text style={[styles.stageMeta, { color: colors.text }]}>
+                    {formatResolution(localSettings?.width, localSettings?.height)} ·{' '}
                     {formatKbps(stats.bitrateKbps)}
                   </Text>
                 </View>
               ) : null}
             </View>
 
-            <View style={styles.controls}>
-              <Button
-                title="Stop stream"
-                variant="danger"
-                onPress={controller.stopStreaming}
-                disabled={!controller.viewerId}
-                style={styles.controlButton}
-              />
-              <Button
-                title="Reconnect signaling"
-                variant="ghost"
-                onPress={controller.reconnectSignaling}
-                style={styles.controlButton}
-              />
+            {/* Controls */}
+            <View style={[styles.controls, { paddingHorizontal: spacing.lg }]}>
+              <View style={styles.screenSaverRow}>
+                <View style={styles.screenSaverText}>
+                  <Text style={[styles.screenSaverTitle, { color: colors.text }]}>
+                    Screen saver
+                  </Text>
+                  <Text style={[styles.screenSaverHint, { color: colors.textFaint }]}>
+                    Dims the preview; tap to wake. Keeps the screen on.
+                  </Text>
+                </View>
+                <Switch
+                  value={screenSaver}
+                  onValueChange={setScreenSaver}
+                  trackColor={{ false: colors.border, true: colors.primarySoft }}
+                  thumbColor={screenSaver ? colors.primary : colors.textFaint}
+                />
+              </View>
+              <View style={styles.controlRow}>
+                <Button
+                  title={streaming ? 'Stop' : 'Stopped'}
+                  variant={streaming ? 'danger' : 'ghost'}
+                  onPress={controller.stopStreaming}
+                  disabled={!controller.viewerId}
+                  style={styles.controlButton}
+                />
+                <Button
+                  title="Reconnect"
+                  variant="ghost"
+                  onPress={controller.reconnectSignaling}
+                  style={styles.controlButton}
+                />
+                <Button
+                  title="Pair viewer"
+                  variant="secondary"
+                  onPress={() => router.push('/camera-pair')}
+                  style={styles.controlButton}
+                />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setShowDetails((value) => !value)}
+                style={({ pressed }) => [
+                  styles.detailsToggle,
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Icon name="info" size={14} color={colors.textMuted} />
+                <Text style={[styles.detailsToggleText, { color: colors.textMuted }]}>
+                  {showDetails ? 'Hide diagnostics' : 'Diagnostics'}
+                </Text>
+                <Icon
+                  name="back"
+                  size={12}
+                  color={colors.textFaint}
+                  style={showDetails ? undefined : styles.chevronCollapsed}
+                />
+              </Pressable>
             </View>
-          </View>
 
-          <ScrollView
-            style={[styles.right, !landscape && styles.rightPortrait]}
-            contentContainerStyle={styles.rightContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <DebugPanel
-              sections={sections}
-              logs={controller.entries}
-              onShare={shareLogs}
-              onClear={controller.clearLogs}
-              maxLogs={8}
-            />
-          </ScrollView>
+            {showDetails ? (
+              <ScrollView
+                style={styles.detailsScroll}
+                contentContainerStyle={[styles.detailsContent, { paddingHorizontal: spacing.lg }]}
+                showsVerticalScrollIndicator={false}
+              >
+                <DebugPanel
+                  sections={sections}
+                  logs={controller.entries}
+                  onShare={shareLogs}
+                  onClear={controller.clearLogs}
+                  maxLogs={8}
+                />
+              </ScrollView>
+            ) : null}
+          </View>
         </View>
-      </Screen>
+      </SafeAreaView>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  screenContent: {
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
-  },
-  body: {
+  safe: {
     flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  statusRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  statusRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    flex: 1,
+  },
+  uptime: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  statusRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.md,
   },
   bodyPortrait: {
     flexDirection: 'column',
-  },
-  left: {
-    flex: 1.35,
-    gap: spacing.md,
   },
   stage: {
     flex: 1,
     minHeight: 220,
     borderRadius: radius.lg,
     overflow: 'hidden',
-    backgroundColor: colors.videoBg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: '#000000',
   },
   standby: {
     flex: 1,
@@ -351,31 +447,56 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     gap: spacing.sm,
   },
-  standbyLabel: {
-    color: colors.textFaint,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 3,
+  standbyIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
   },
   standbyTitle: {
-    color: colors.text,
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '800',
     textAlign: 'center',
   },
   standbyBody: {
-    color: colors.textMuted,
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'center',
     maxWidth: 420,
   },
   standbyId: {
-    color: colors.textFaint,
-    fontFamily: font.mono,
     fontSize: 10,
     letterSpacing: 1,
     marginTop: spacing.sm,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+  },
+  screenSaverOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#000000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  screenSaverContent: {
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  screenSaverClock: {
+    fontSize: 52,
+    fontWeight: '200',
+    letterSpacing: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  screenSaverMeta: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.4,
   },
   stageTop: {
     position: 'absolute',
@@ -387,66 +508,63 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  badges: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  badge: {
-    color: colors.text,
-    backgroundColor: 'rgba(10, 14, 19, 0.72)',
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    overflow: 'hidden',
-  },
-  badgeMuted: {
-    color: colors.textMuted,
-    backgroundColor: 'rgba(10, 14, 19, 0.72)',
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    overflow: 'hidden',
-  },
-  stageBottom: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    bottom: spacing.md,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    backgroundColor: 'rgba(10, 14, 19, 0.72)',
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  overlayText: {
-    color: colors.text,
-    fontFamily: font.mono,
+  stageMeta: {
     fontSize: 10,
+    fontWeight: '600',
     letterSpacing: 0.4,
+    backgroundColor: 'rgba(10, 14, 19, 0.72)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    overflow: 'hidden',
   },
   controls: {
+    gap: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+  },
+  screenSaverRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  screenSaverText: {
+    flex: 1,
+    gap: 2,
+  },
+  screenSaverTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  screenSaverHint: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  controlRow: {
     flexDirection: 'row',
     gap: spacing.sm,
   },
   controlButton: {
     flex: 1,
   },
-  right: {
+  detailsToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  detailsToggleText: {
+    fontSize: 13,
+    fontWeight: '600',
     flex: 1,
   },
-  rightPortrait: {
-    maxHeight: 280,
+  chevronCollapsed: {
+    transform: [{ rotate: '180deg' }],
   },
-  rightContent: {
-    paddingBottom: spacing.md,
+  detailsScroll: {
+    flex: 1,
+  },
+  detailsContent: {
+    paddingBottom: spacing.xl,
   },
 });
