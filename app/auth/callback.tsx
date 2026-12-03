@@ -17,11 +17,7 @@ export default function AuthCallbackScreen() {
   useEffect(() => {
     if (!ready || !session) return;
     const destination =
-      settings.mode === 'viewer'
-        ? '/home'
-        : settings.mode === 'camera'
-          ? '/camera'
-          : '/mode';
+      settings.mode === 'camera' ? '/camera' : '/home';
     const timer = setTimeout(() => router.replace(destination as never), 700);
     return () => clearTimeout(timer);
   }, [ready, router, session, settings.mode]);

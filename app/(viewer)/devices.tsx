@@ -97,7 +97,7 @@ export default function DevicesScreen() {
         </Pressable>
         <View style={styles.headerText}>
           <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            FarView · Account
+            FarView
           </Text>
           <Text style={[styles.title, { color: colors.text }]}>Devices</Text>
         </View>
@@ -121,7 +121,7 @@ export default function DevicesScreen() {
           <Card style={styles.emptyCard}>
             <Icon name="camera" size={18} color={colors.textFaint} />
             <Text style={[styles.emptyText, { color: colors.textFaint }]}>
-              No cameras yet. Pair a camera phone to start monitoring.
+              No cameras yet. Pair a camera phone to start watching.
             </Text>
           </Card>
         ) : (
@@ -145,7 +145,7 @@ export default function DevicesScreen() {
                           icon={camera.online ? 'wifi' : 'wifiOff'}
                         />
                         <Text style={[styles.meta, { color: colors.textFaint }]}>
-                          {camera.cameraId ?? '—'}
+                          {camera.online ? 'Ready for live view' : 'Not reachable'}
                         </Text>
                       </View>
                       {!camera.online && camera.lastSeenAt ? (

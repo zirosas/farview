@@ -8,8 +8,8 @@ import { Icon, type IconName } from '../../src/components/Icon';
 import { useTheme, spacing } from '../../src/theme';
 
 /**
- * Viewer Mode shell: four tabs (Home, Cameras, Events, Settings) rendered by
- * a dependency-free custom tab bar. The connection controller and the device
+ * Viewer shell: four tabs (Home, Cameras, Activity, Settings) rendered by a
+ * dependency-free custom tab bar. The connection controller and the device
  * registry live in the root layout (`app/_layout.tsx`) so live sessions and
  * pairing state survive tab switches and pushes.
  */
@@ -21,7 +21,7 @@ const TABS: Array<{
 }> = [
   { route: '/home', label: 'Home', icon: 'home' },
   { route: '/cameras', label: 'Cameras', icon: 'camera' },
-  { route: '/events', label: 'Events', icon: 'clock' },
+  { route: '/events', label: 'Activity', icon: 'activity' },
   { route: '/settings', label: 'Settings', icon: 'gear' },
 ];
 
@@ -32,6 +32,7 @@ export default function ViewerLayout() {
   // The live view is a focused screen: no tab bar.
   const showTabs =
     !pathname.startsWith('/live') &&
+    !pathname.startsWith('/camera-settings') &&
     !pathname.startsWith('/devices') &&
     !pathname.startsWith('/account');
 

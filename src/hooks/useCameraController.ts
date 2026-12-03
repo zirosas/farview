@@ -38,6 +38,7 @@ export function useCameraController(
   const [connectionTimeMs, setConnectionTimeMs] = useState<number | null>(null);
   const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null);
   const [permission, setPermission] = useState<CameraPermission>('unknown');
+  const [running, setRunning] = useState(true);
 
   const { entries, log, clear } = useLogger();
   const clientRef = useRef<SignalingClient | null>(null);
@@ -60,7 +61,13 @@ export function useCameraController(
     const session = sessionRef.current;
     sessionRef.current = null;
     session?.stop(reason);
+    // Reset eagerly as well as in CameraSession.teardown so no stale preview
+    // or viewer can keep the camera out of its no-viewer/standby state.
     setViewerId(null);
+    setLocalStream(null);
+    setPc(null);
+    setPhase('idle');
+    setPhaseDetail(undefined);
     setConnectionTimeMs(null);
     setStreamStartedAt(null);
   }, []);
@@ -105,7 +112,7 @@ export function useCameraController(
   );
 
   useEffect(() => {
-    if (!auth) return;
+    if (!auth || !running) return;
     const client = new SignalingClient({
       baseUrl: settings.signalingUrl,
       role: 'camera',
@@ -130,10 +137,24 @@ export function useCameraController(
             log('info', `Viewer joined: ${message.viewerId}`);
             startSession(message.viewerId);
             break;
-          case 'viewer-left':
+          case 'viewer-left': {
+            // Ignore a stale leave event from an older viewer; it must not
+            // stop the session for a newer replacement viewer.
+            const activeViewerId = sessionRef.current?.viewerId ?? null;
+            if (
+              activeViewerId !== null &&
+              activeViewerId !== message.viewerId
+            ) {
+              log(
+                'info',
+                `Ignoring stale viewer-left for ${message.viewerId}; active viewer is ${activeViewerId}`,
+              );
+              break;
+            }
             log('info', `Viewer left: ${message.reason}`);
             stopSession(`viewer left: ${message.reason}`);
             break;
+          }
           case 'stream-requested':
             if (sessionRef.current) {
               sessionRef.current.restart('viewer requested a restart');
@@ -166,6 +187,7 @@ export function useCameraController(
     settings.signalingUrl,
     auth?.cameraId,
     auth?.deviceId,
+    running,
     startSession,
     stopSession,
     log,
@@ -232,6 +254,17 @@ export function useCameraController(
     stopSession('stopped by camera');
   }, [stopSession]);
 
+  /** Turn this phone's camera service off. It can be started again later. */
+  const stopCamera = useCallback(() => {
+    setRunning(false);
+    stopSession('camera stopped');
+  }, [stopSession]);
+
+  /** Turn this phone's camera service back on. */
+  const startCamera = useCallback(() => {
+    setRunning(true);
+  }, []);
+
   const retrySession = useCallback(() => {
     sessionRef.current?.restart('manual retry');
   }, []);
@@ -247,6 +280,7 @@ export function useCameraController(
     connectionTimeMs,
     streamStartedAt,
     permission,
+    running,
     iceSummary: describeIceConfig(iceConfig),
     entries,
     log,
@@ -254,6 +288,8 @@ export function useCameraController(
     requestPermission,
     reconnectSignaling,
     stopStreaming,
+    stopCamera,
+    startCamera,
     retrySession,
   };
 }

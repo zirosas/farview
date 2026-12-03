@@ -9,9 +9,9 @@ import { useSettings } from '../src/settings';
 import { useTheme, radius, spacing } from '../src/theme';
 
 /**
- * Mode selection: Viewer Mode (watch your cameras) or Camera Mode (this
- * phone acts as a camera). The choice is persisted, so later launches skip
- * this screen. Camera Mode works without an account.
+ * Mode selection: watch cameras or use this phone as a camera. The choice is
+ * persisted, so later launches skip this screen. Use as Camera works without
+ * an account.
  */
 export default function ModeScreen() {
   const router = useRouter();
@@ -40,15 +40,15 @@ export default function ModeScreen() {
   const modes = [
     {
       icon: 'eye' as const,
-      title: 'Viewer Mode',
-      body: 'Watch your cameras live, review what happened and stay in control.',
-      cta: session ? 'Open viewer' : 'Sign in to view',
+      title: 'Watch cameras',
+      body: 'See your cameras live and check in whenever you like.',
+      cta: session ? 'Open Home' : 'Sign in to watch',
       onPress: openViewer,
     },
     {
       icon: 'camera' as const,
-      title: 'Camera Mode',
-      body: 'Turn this phone into a camera. It only captures while someone is watching.',
+      title: 'Use as Camera',
+      body: 'Turn this phone into a camera. Capture only runs while someone is watching.',
       cta: 'Open camera',
       onPress: openCamera,
     },

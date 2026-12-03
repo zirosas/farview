@@ -4,9 +4,13 @@ import type { SignalingStatus } from '../signaling/client';
 import type { SessionPhase } from '../types';
 
 /**
- * Unified UI-state mapping. Every connection / monitoring state resolves to a
+ * Unified UI-state mapping. Every connection / live-view state resolves to a
  * label, tone (colour) and outline icon so states are identified by icon and
  * text as well as colour.
+ *
+ * Camera presence (Online / Offline / Connecting) and live-view state (Live /
+ * Connecting / Reconnecting / Waiting for Camera / Disconnected) are separate
+ * concepts and must not be mixed.
  */
 
 export interface UiState {
@@ -16,38 +20,51 @@ export interface UiState {
   pulse?: boolean;
 }
 
+/** Camera presence as reported by the signaling server / device registry. */
+export function cameraStatus(online: boolean, connecting = false): UiState {
+  if (online) {
+    return { label: 'Online', tone: 'ok', icon: 'wifi' };
+  }
+  if (connecting) {
+    return { label: 'Connecting', tone: 'warn', icon: 'refresh', pulse: true };
+  }
+  return { label: 'Offline', tone: 'neutral', icon: 'wifiOff' };
+}
+
+/** State of the signaling socket itself. Shown in diagnostics. */
 export function signalingState(status: SignalingStatus): UiState {
   switch (status) {
     case 'online':
-      return { label: 'Online', tone: 'ok', icon: 'wifi' };
+      return { label: 'Connected', tone: 'ok', icon: 'wifi' };
     case 'connecting':
     case 'authenticating':
-      return { label: 'Connecting', tone: 'warn', icon: 'wifi' };
+      return { label: 'Connecting', tone: 'warn', icon: 'refresh' };
     case 'reconnecting':
       return { label: 'Reconnecting', tone: 'warn', icon: 'refresh' };
     case 'error':
       return { label: 'Connection error', tone: 'bad', icon: 'wifiOff' };
     case 'closed':
-      return { label: 'Offline', tone: 'neutral', icon: 'wifiOff' };
+      return { label: 'Not connected', tone: 'neutral', icon: 'wifiOff' };
     default:
-      return { label: 'Idle', tone: 'neutral', icon: 'wifi' };
+      return { label: 'Not connected', tone: 'neutral', icon: 'wifiOff' };
   }
 }
 
+/** State of the live video session. */
 export function sessionState(phase: SessionPhase): UiState {
   switch (phase) {
     case 'live':
       return { label: 'Live', tone: 'live', icon: 'eye', pulse: true };
     case 'acquiring':
-      return { label: 'Starting camera', tone: 'warn', icon: 'camera' };
+      return { label: 'Connecting', tone: 'warn', icon: 'camera' };
     case 'connecting':
       return { label: 'Connecting', tone: 'warn', icon: 'refresh' };
     case 'reconnecting':
       return { label: 'Reconnecting', tone: 'warn', icon: 'refresh' };
     case 'failed':
-      return { label: 'Stream failed', tone: 'bad', icon: 'alert' };
+      return { label: 'Live view error', tone: 'bad', icon: 'alert' };
     default:
-      return { label: 'Standby', tone: 'neutral', icon: 'power' };
+      return { label: 'Waiting for Camera', tone: 'neutral', icon: 'camera' };
   }
 }
 

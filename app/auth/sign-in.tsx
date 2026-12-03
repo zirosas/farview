@@ -45,10 +45,8 @@ export default function SignInScreen() {
         router.replace(next as never);
       } else if (settings.mode === 'camera') {
         router.replace('/camera');
-      } else if (settings.mode === 'viewer') {
-        router.replace('/home');
       } else {
-        router.replace('/mode');
+        router.replace('/home');
       }
     } catch (caught) {
       setError(authErrorMessage(caught));

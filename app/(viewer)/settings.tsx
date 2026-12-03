@@ -27,7 +27,7 @@ import {
   spacing,
   type AppearancePreference,
 } from '../../src/theme';
-import { displaySignalingUrl, isValidSignalingUrl } from '../../src/utils/signalingUrl';
+import { isValidSignalingUrl } from '../../src/utils/signalingUrl';
 
 /**
  * Settings: account, devices, connection, appearance, privacy and mode.
@@ -135,7 +135,7 @@ export default function SettingsScreen() {
       <View style={[styles.header, { paddingHorizontal: spacing.lg }]}>
         <View style={styles.headerText}>
           <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            FarView · Viewer
+            FarView
           </Text>
           <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
         </View>
@@ -359,7 +359,7 @@ export default function SettingsScreen() {
           <ListRow
             icon="info"
             title="Clear local data"
-            subtitle="Stored ICE settings and event history"
+            subtitle="Stored connection settings and activity history"
             onPress={() => {
               reset();
               clearEvents();
@@ -369,13 +369,13 @@ export default function SettingsScreen() {
           />
         </Card>
 
-        {/* Switch mode */}
-        <SectionHeader title="Mode" />
+        {/* Use this phone as a camera */}
+        <SectionHeader title="Use as Camera" />
         <Card style={styles.sectionCard}>
           <ListRow
             icon="camera"
-            title="Switch to Camera Mode"
-            subtitle="Use this phone as a camera"
+            title="Use this phone as a camera"
+            subtitle="Share a live view from this device"
             onPress={() => {
               controller.disconnect();
               update({ mode: 'camera' });
@@ -391,11 +391,10 @@ export default function SettingsScreen() {
         <Card style={styles.aboutCard}>
           <Logo size={34} />
           <Text style={[styles.tagline, { color: colors.primary }]}>
-            See what matters.
+            See what matters, wherever you are.
           </Text>
           <Text style={[styles.aboutText, { color: colors.textFaint }]}>
-            FarView {APP_VERSION} · Smart Security Camera{'\n'}
-            Signaling: {displaySignalingUrl(settings.signalingUrl) || 'not configured'}
+            FarView {APP_VERSION} · Personal Live Camera
           </Text>
         </Card>
       </ScrollView>

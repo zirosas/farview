@@ -15,7 +15,7 @@ import { useTheme, spacing } from '../src/theme';
  * Welcome / launch screen.
  *
  * A saved mode skips this screen entirely. Viewer Mode needs the account
- * session; Camera Mode works without an account, so it is always reachable
+ * session; Use as Camera works without an account, so it is always reachable
  * from here.
  */
 export default function WelcomeScreen() {
@@ -31,28 +31,28 @@ export default function WelcomeScreen() {
       router.replace('/camera');
       return;
     }
-    if (settings.mode === 'viewer' && session) {
+    if (session) {
       router.replace('/home');
     }
   }, [ready, router, session, settings.mode]);
 
   const bullets: Array<{
-    icon: 'eye' | 'camera' | 'shield';
+    icon: 'eye' | 'camera' | 'eyeOff';
     title: string;
     body: string;
   }> = [
     {
       icon: 'eye',
-      title: 'See your home live',
-      body: 'Watch every camera you own in real time, from anywhere.',
+      title: 'Watch what matters',
+      body: 'See your pets, family, garden, the sea — whatever you choose.',
     },
     {
       icon: 'camera',
-      title: 'Spare phone becomes a camera',
-      body: 'Capture stays off until you actually open the live view.',
+      title: 'A spare phone becomes a camera',
+      body: 'Turn any phone into a live camera in a few taps.',
     },
     {
-      icon: 'shield',
+      icon: 'eyeOff',
       title: 'Private by design',
       body: 'Direct, encrypted video. Recordings never leave your devices.',
     },
@@ -68,12 +68,12 @@ export default function WelcomeScreen() {
       <View style={[styles.hero, { paddingHorizontal: sp.xl }]}>
         <Logo size={56} />
         <Text style={[styles.tagline, { color: colors.primary }]}>
-          See what matters.
+          See what matters, wherever you are.
         </Text>
         <Text style={[styles.intro, { color: colors.textMuted }]}>
-          FarView is a smart security camera app for the phones you already
-          own. Create an account to manage your cameras, or turn this phone
-          into a camera in a few taps.
+          Turn your spare phone into a personal live camera. Watch your home,
+          check on your pets, enjoy the view, or keep an eye on anything that
+          matters to you.
         </Text>
       </View>
 
@@ -132,7 +132,7 @@ export default function WelcomeScreen() {
           </Text>
         ) : null}
         <Text style={[styles.version, { color: colors.textFaint }]}>
-          FarView {APP_VERSION} · Smart Security Camera
+          FarView {APP_VERSION} · Personal Live Camera
         </Text>
       </View>
     </View>

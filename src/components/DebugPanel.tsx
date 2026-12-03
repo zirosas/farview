@@ -125,7 +125,7 @@ export function DebugPanel({
         </Text>
         {logs.length === 0 ? (
           <Text style={[styles.emptyLog, { color: colors.textFaint }]}>
-            No events yet
+            No logs
           </Text>
         ) : (
           logs.slice(0, maxLogs).map((entry) => (

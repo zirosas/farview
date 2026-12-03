@@ -137,7 +137,17 @@ export function ListRow({
     </>
   );
   if (!onPress) {
-    return <View style={[styles.listRow, { borderColor: colors.border }]}>{content}</View>;
+    return (
+      <View
+        style={[
+          styles.listRow,
+          { borderColor: colors.border },
+          disabled && styles.listRowDisabled,
+        ]}
+      >
+        {content}
+      </View>
+    );
   }
   return (
     <Pressable
@@ -149,7 +159,7 @@ export function ListRow({
         styles.listRow,
         { borderColor: colors.border },
         pressed && { opacity: 0.72 },
-        disabled && { opacity: 0.5 },
+        disabled && styles.listRowDisabled,
       ]}
     >
       {content}
@@ -275,6 +285,9 @@ const styles = StyleSheet.create({
   listRowSubtitle: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  listRowDisabled: {
+    opacity: 0.5,
   },
   chip: {
     borderRadius: radius.pill,

@@ -98,14 +98,14 @@ test('dashboard lists every paired camera and shows the active video', () => {
   assert.ok(idleTexts.includes('Garden'), 'second camera disappears when disarmed');
   assert.equal(nodes(idleTree, (node) => node.type === 'RTCView').length, 0);
 
-  const cameraMode = nodes(idleTree, (node) => node.type === 'Button' && node.props.title === 'Camera Mode')[0];
-  assert.ok(cameraMode, 'Viewer home has no visible way back to Camera Mode');
-  cameraMode.props.onPress();
+  const useAsCamera = nodes(idleTree, (node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Use this phone as a camera')[0];
+  assert.ok(useAsCamera, 'Viewer home has no visible way to use this phone as a camera');
+  useAsCamera.props.onPress();
   assert.equal(updates.at(-1).mode, 'camera');
   assert.deepEqual(navigation.at(-1), ['replace', '/camera-pair']);
 
   settings.cameraDeviceId = 'registered-camera';
-  cameraMode.props.onPress();
+  useAsCamera.props.onPress();
   assert.deepEqual(navigation.at(-1), ['replace', '/camera']);
 });
 
@@ -186,6 +186,7 @@ function renderLive(controller, cameraParam = 'cam-live') {
     '../../src/components/DebugPanel': { DebugPanel: 'DebugPanel' },
     '../../src/auth/AuthProvider': { useAuth: () => ({ session: {} }) },
     '../../src/hooks/useRtcStats': { useRtcStats: () => stats },
+    '../../src/state/devices': { useDevices: () => ({ cameras: [], devices: [] }) },
     '../../src/state/viewer': { useViewer: () => ({ controller, lastSeenAt: null }) },
     '../../src/settings': { useSettings: () => ({ settings, update() {} }) },
     '../../src/theme': {
@@ -237,5 +238,5 @@ test('live screen never shows a stale stream from another camera', () => {
   assert.equal(nodes(disconnected, (node) => node.type === 'RTCView').length, 0);
   const texts = nodes(disconnected, (node) => node.type === 'Text')
     .map((node) => node.props.children).flat(Infinity);
-  assert.ok(texts.includes('Negotiating…'), 'no explanation shown while waiting for video');
+  assert.ok(texts.includes('Connecting'), 'no explanation shown while waiting for video');
 });

@@ -5,24 +5,36 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/Button';
 import { StatusPill, type StatusTone } from '../../src/components/StatusPill';
 import { Chip, StateBlock } from '../../src/components/ui';
+import { useDevices } from '../../src/state/devices';
 import { useViewer, type SecurityEvent } from '../../src/state/viewer';
 import { useTheme, spacing } from '../../src/theme';
 import { formatClock } from '../../src/utils/format';
 
 /**
- * Security event timeline. Events are recorded locally from real signalling
- * state changes (camera presence, stream lifecycle, failures). Recorded
- * clips / snapshots are not part of this build, so no thumbnails or playback
- * controls are shown.
+ * Activity timeline. Entries are recorded locally from real signalling state
+ * changes (camera presence, live-view lifecycle, failures). Recorded clips and
+ * snapshots are not part of this build, so no thumbnails or playback controls
+ * are shown.
  */
-export default function EventsScreen() {
+export default function ActivityScreen() {
   const { events, clearEvents } = useViewer();
+  const { cameras } = useDevices();
   const { colors } = useTheme();
 
-  const cameras = useMemo(() => {
-    const set = new Set(events.map((event) => event.cameraId));
-    return [...set];
-  }, [events]);
+  const nameFor = (cameraId: string) => {
+    const camera = cameras.find((entry) => entry.cameraId === cameraId);
+    return camera?.name || cameraId;
+  };
+
+  const camerasInEvents = useMemo(() => {
+    const seen = new Map<string, string>();
+    events.forEach((event) => {
+      if (!seen.has(event.cameraId)) {
+        seen.set(event.cameraId, nameFor(event.cameraId));
+      }
+    });
+    return [...seen.entries()].map(([id, name]) => ({ id, name }));
+  }, [events, cameras]);
 
   const [kindFilter, setKindFilter] = useState<'all' | EventGroup>('all');
   const [cameraFilter, setCameraFilter] = useState<string | null>(null);
@@ -37,21 +49,19 @@ export default function EventsScreen() {
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.bg }]} edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg }]}>
         <View style={styles.headerText}>
-          <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            FarView · Viewer
-          </Text>
-          <Text style={[styles.title, { color: colors.text }]}>Events</Text>
+          <Text style={[styles.eyebrow, { color: colors.primary }]}>FarView</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Activity</Text>
         </View>
         {events.length > 0 ? (
-          <StatusPill label={`${events.length}`} tone="neutral" icon="clock" />
+          <StatusPill label={`${events.length}`} tone="neutral" icon="activity" />
         ) : null}
       </View>
 
       {events.length === 0 ? (
         <StateBlock
-          icon="clock"
-          title="No events yet"
-          body="Events appear here when a camera connects, goes offline or a stream starts or ends."
+          icon="activity"
+          title="No activity yet"
+          body="Activity appears here when a camera connects, goes offline, or a live view starts or ends."
         />
       ) : (
         <>
@@ -75,7 +85,7 @@ export default function EventsScreen() {
                 />
               ))}
             </ScrollView>
-            {cameras.length > 1 ? (
+            {camerasInEvents.length > 1 ? (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -86,12 +96,12 @@ export default function EventsScreen() {
                   selected={cameraFilter === null}
                   onPress={() => setCameraFilter(null)}
                 />
-                {cameras.map((id) => (
+                {camerasInEvents.map((camera) => (
                   <Chip
-                    key={id}
-                    label={id}
-                    selected={cameraFilter === id}
-                    onPress={() => setCameraFilter(id)}
+                    key={camera.id}
+                    label={camera.name}
+                    selected={cameraFilter === camera.id}
+                    onPress={() => setCameraFilter(camera.id)}
                   />
                 ))}
               </ScrollView>
@@ -107,19 +117,23 @@ export default function EventsScreen() {
               <StateBlock
                 icon="filter"
                 title="Nothing matches"
-                body="No events match the selected filters."
+                body="No activity matches the selected filters."
               />
             ) : (
               <View style={styles.timeline}>
                 {filtered.map((event) => (
-                  <EventRow key={event.id} event={event} />
+                  <EventRow
+                    key={event.id}
+                    event={event}
+                    cameraName={nameFor(event.cameraId)}
+                  />
                 ))}
               </View>
             )}
 
             <View style={styles.clearRow}>
               <Button
-                title="Clear history"
+                title="Clear activity"
                 variant="ghost"
                 compact
                 onPress={clearEvents}
@@ -143,7 +157,7 @@ const EVENT_GROUPS: Record<
     kinds: ['camera-online', 'camera-offline'],
   },
   stream: {
-    label: 'Stream',
+    label: 'Live view',
     kinds: ['stream-live', 'stream-stopped'],
   },
   issues: {
@@ -161,14 +175,20 @@ const EVENT_META: Record<
   }
 > = {
   'camera-online': { icon: 'check', tone: 'ok', label: 'Camera online' },
-  'camera-offline': { icon: 'power', tone: 'warn', label: 'Camera offline' },
-  'stream-live': { icon: 'eye', tone: 'live', label: 'Live stream started' },
-  'stream-stopped': { icon: 'close', tone: 'neutral', label: 'Live stream ended' },
-  'session-failed': { icon: 'alert', tone: 'bad', label: 'Stream failed' },
-  'signaling-error': { icon: 'wifiOff', tone: 'bad', label: 'Signaling error' },
+  'camera-offline': { icon: 'power', tone: 'neutral', label: 'Camera offline' },
+  'stream-live': { icon: 'eye', tone: 'live', label: 'Live view started' },
+  'stream-stopped': { icon: 'close', tone: 'neutral', label: 'Live view ended' },
+  'session-failed': { icon: 'alert', tone: 'bad', label: 'Live view failed' },
+  'signaling-error': { icon: 'wifiOff', tone: 'bad', label: 'Connection error' },
 };
 
-function EventRow({ event }: { event: SecurityEvent }) {
+function EventRow({
+  event,
+  cameraName,
+}: {
+  event: SecurityEvent;
+  cameraName: string;
+}) {
   const { colors } = useTheme();
   const meta = EVENT_META[event.kind];
   return (
@@ -200,7 +220,7 @@ function EventRow({ event }: { event: SecurityEvent }) {
             </Text>
           ) : null}
           <Text style={[styles.timelineCamera, { color: colors.textFaint }]}>
-            {event.cameraId}
+            {cameraName}
           </Text>
         </View>
       </View>

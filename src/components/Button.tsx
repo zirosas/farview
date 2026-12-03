@@ -20,6 +20,7 @@ interface ButtonProps {
   loading?: boolean;
   style?: StyleProp<ViewStyle>;
   compact?: boolean;
+  accessibilityLabel?: string;
 }
 
 export function Button({
@@ -30,6 +31,7 @@ export function Button({
   loading = false,
   style,
   compact = false,
+  accessibilityLabel,
 }: ButtonProps) {
   const { colors } = useTheme();
   const isDisabled = disabled || loading;
@@ -60,10 +62,15 @@ export function Button({
     ghost: colors.textMuted,
   };
 
+  // Disabled buttons use the same muted surface and text regardless of
+  // variant, so they read as unavailable instead of just transparent.
+  const resolvedLabelColor = isDisabled ? colors.textFaint : labelColor[variant];
+
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ disabled: isDisabled }}
+      accessibilityLabel={accessibilityLabel ?? title}
       onPress={onPress}
       disabled={isDisabled}
       style={({ pressed }) => [
@@ -71,14 +78,17 @@ export function Button({
         compact && styles.compact,
         variantStyles[variant],
         pressed && !isDisabled && styles.pressed,
-        isDisabled && styles.disabled,
+        isDisabled && [
+          styles.disabled,
+          { backgroundColor: colors.panelAlt, borderColor: colors.border },
+        ],
         style,
       ]}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={labelColor[variant]} />
+        <ActivityIndicator size="small" color={resolvedLabelColor} />
       ) : (
-        <Text style={[styles.label, { color: labelColor[variant] }]}>{title}</Text>
+        <Text style={[styles.label, { color: resolvedLabelColor }]}>{title}</Text>
       )}
     </Pressable>
   );
@@ -101,7 +111,7 @@ const styles = StyleSheet.create({
     opacity: 0.78,
   },
   disabled: {
-    opacity: 0.45,
+    opacity: 0.8,
   },
   label: {
     fontSize: 15,

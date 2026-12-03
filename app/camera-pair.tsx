@@ -232,7 +232,7 @@ export default function CameraPairScreen() {
       edges={['top', 'bottom', 'left', 'right']}
     >
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>Pair camera</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Pair a viewer</Text>
         {stage === 'waiting' && !expired ? (
           <StatusPill label="Waiting" tone="primary" icon="refresh" />
         ) : stage === 'pending-approval' ? (
@@ -276,7 +276,7 @@ export default function CameraPairScreen() {
         <StateBlock
           icon="check"
           title="Paired"
-          body="The viewer can now watch this camera. Opening Camera Mode…"
+          body="The viewer can now watch this camera. Opening Use as Camera…"
         />
       ) : (
         <>

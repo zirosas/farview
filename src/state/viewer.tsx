@@ -17,11 +17,11 @@ import type { AppSettings } from '../settings';
 
 /**
  * Viewer-wide state: the live connection controller, the camera list and the
- * local security event timeline. Lifted above the tab navigator so the
- * connection survives tab switches.
+ * local activity timeline. Lifted above the tab navigator so the connection
+ * survives tab switches.
  *
- * Events are derived strictly from real signalling state changes — nothing is
- * fabricated in the UI.
+ * Activity entries are derived strictly from real signalling state changes —
+ * nothing is fabricated in the UI.
  */
 
 export type EventKind =
@@ -156,7 +156,7 @@ export function ViewerProvider({
         recordEvent(
           'stream-live',
           controller.activeCameraId ?? settings.cameraId,
-          'Live stream started',
+          'Live view started',
         );
       } else if (
         controller.phase === 'idle' &&
@@ -165,13 +165,13 @@ export function ViewerProvider({
         recordEvent(
           'stream-stopped',
           controller.activeCameraId ?? settings.cameraId,
-          controller.phaseDetail ?? 'Live stream ended',
+          controller.phaseDetail ?? 'Live view ended',
         );
       } else if (controller.phase === 'failed') {
         recordEvent(
           'session-failed',
           controller.activeCameraId ?? settings.cameraId,
-          controller.phaseDetail ?? 'Stream failed',
+          controller.phaseDetail ?? 'Live view failed',
         );
       }
       prevPhaseRef.current = controller.phase;

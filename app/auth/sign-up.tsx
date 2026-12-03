@@ -9,7 +9,6 @@ import { Field } from '../../src/components/Field';
 import { Icon } from '../../src/components/Icon';
 import { Logo } from '../../src/components/Logo';
 import { Screen } from '../../src/components/Screen';
-import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
 
 /** Email/password or Google account creation. */
@@ -17,7 +16,6 @@ export default function SignUpScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ next?: string }>();
   const { signUp, signInWithGoogle } = useAuth();
-  const { settings } = useSettings();
   const { colors } = useTheme();
 
   const [name, setName] = useState('');
@@ -57,7 +55,7 @@ export default function SignUpScreen() {
       if (next) {
         router.replace(next as never);
       } else {
-        router.replace('/mode');
+        router.replace('/home');
       }
     } catch (caught) {
       setError(authErrorMessage(caught));

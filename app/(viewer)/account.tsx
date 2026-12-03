@@ -88,7 +88,7 @@ export default function AccountScreen() {
         </Pressable>
         <View style={styles.headerText}>
           <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            FarView · Account
+            FarView
           </Text>
           <Text style={[styles.title, { color: colors.text }]}>Account</Text>
         </View>
@@ -133,7 +133,7 @@ export default function AccountScreen() {
         <Card style={styles.sectionCard}>
           <Text style={[styles.body, { color: colors.textMuted }]}>
             FarView stores account, home, device and pairing state in the
-            cloud. Video, audio, snapshots, recordings, events and device
+            cloud. Video, audio, snapshots, recordings, activity and device
             settings stay on your devices and are never uploaded.
           </Text>
         </Card>

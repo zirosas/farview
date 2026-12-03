@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { RTCView } from 'react-native-webrtc';
 
 import { Button } from '../../src/components/Button';
 import { Icon } from '../../src/components/Icon';
@@ -17,18 +18,19 @@ import { StateBlock } from '../../src/components/ui';
 import { useDevices } from '../../src/state/devices';
 import { useViewer } from '../../src/state/viewer';
 import { useTheme, radius, spacing } from '../../src/theme';
-import { formatLastSeen } from '../../src/utils/uiState';
+import { cameraStatus, formatLastSeen } from '../../src/utils/uiState';
 
 /**
  * Camera list — pairing-based only. Entries come from the device pairing
- * registry with a real online flag; each can be removed (revoked) which
- * cuts live access immediately.
+ * registry with a real online flag; each can be opened live, configured, or
+ * removed (revoked) which cuts live access immediately.
  */
 export default function CamerasScreen() {
   const router = useRouter();
   const { controller, lastSeenAt } = useViewer();
   const {
     cameras: paired,
+    devices = [],
     loading: pairedLoading,
     refresh: refreshPaired,
     removeCamera,
@@ -42,28 +44,24 @@ export default function CamerasScreen() {
     return () => clearInterval(timer);
   }, []);
 
-  const lastSeen = formatLastSeen(lastSeenAt, now);
-
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.bg }]} edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg }]}>
         <View style={styles.headerText}>
-          <Text style={[styles.eyebrow, { color: colors.primary }]}>
-            FarView · Viewer
-          </Text>
+          <Text style={[styles.eyebrow, { color: colors.primary }]}>FarView</Text>
           <Text style={[styles.title, { color: colors.text }]}>Cameras</Text>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Add camera"
+          accessibilityLabel="Add Camera"
           onPress={() => router.push('/add-camera')}
           style={({ pressed }) => [
             styles.addButton,
             { backgroundColor: colors.primarySoft },
-            pressed && { opacity: 0.6 },
+            pressed && { opacity: 0.65 },
           ]}
         >
-          <Icon name="plus" size={16} color={colors.primary} />
+          <Icon name="plus" size={18} color={colors.primary} />
         </Pressable>
       </View>
 
@@ -81,57 +79,126 @@ export default function CamerasScreen() {
         }
       >
         {paired.map((camera) => {
-          const armed = controller.activeCameraId === camera.cameraId;
-          const online = armed ? controller.cameraOnline : camera.online;
-          const live = armed && controller.phase === 'live';
+          const active = controller.activeCameraId === camera.cameraId;
+          const record = devices.find(
+            (device) =>
+              device.cameraId === camera.cameraId && device.mode === 'camera',
+          );
+          const online = active ? controller.cameraOnline : camera.online;
+          const connecting =
+            active &&
+            !online &&
+            (controller.signaling === 'connecting' ||
+              controller.signaling === 'authenticating' ||
+              controller.signaling === 'reconnecting');
+          const status = cameraStatus(online, connecting);
+          const live = active && controller.remoteStream !== null;
           const name = camera.name || camera.cameraId;
+          const lastSeen = !online
+            ? formatLastSeen(
+                active ? lastSeenAt : record?.lastSeenAt ?? null,
+                now,
+              )
+            : null;
+
           return (
             <View key={camera.pairingId} style={styles.rowWrap}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() =>
-                  router.push({
-                    pathname: '/live',
-                    params: { camera: camera.cameraId },
-                  } as never)
-                }
-                style={({ pressed }) => [
+              <View
+                style={[
                   styles.cameraCard,
                   { backgroundColor: colors.panel, borderColor: colors.border },
-                  pressed && { opacity: 0.78 },
                 ]}
               >
-                <View style={[styles.preview, { backgroundColor: colors.videoBg }]}>
-                  {live ? (
-                    <Icon name="eye" size={30} color={colors.primary} />
-                  ) : (
-                    <Icon name="camera" size={30} color={colors.textFaint} />
-                  )}
-                </View>
-                <View style={styles.info}>
-                  <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>
-                    {name}
-                  </Text>
-                  <View style={styles.metaRow}>
-                    <StatusPill
-                      label={online ? 'Online' : 'Offline'}
-                      tone={online ? 'ok' : 'warn'}
-                      icon={online ? 'wifi' : 'wifiOff'}
-                    />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${name}`}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/live',
+                      params: { camera: camera.cameraId },
+                    } as never)
+                  }
+                  style={({ pressed }) => [
+                    styles.cameraMain,
+                    pressed && { opacity: 0.78 },
+                  ]}
+                >
+                  <View style={[styles.preview, { backgroundColor: colors.videoBg }]}>
+                    {active && controller.remoteStream ? (
+                      <RTCView
+                        streamURL={controller.remoteStream.toURL()}
+                        style={StyleSheet.absoluteFill}
+                        objectFit="cover"
+                        mirror={false}
+                        pointerEvents="none"
+                      />
+                    ) : (
+                      <Icon name="camera" size={26} color={colors.textMuted} />
+                    )}
                     {live ? (
-                      <StatusPill label="Live" tone="live" icon="eye" pulse />
-                    ) : armed ? (
-                      <StatusPill label="Connected" tone="neutral" icon="power" />
+                      <View style={styles.liveBadge}>
+                        <StatusPill label="Live" tone="live" icon="eye" pulse />
+                      </View>
                     ) : null}
                   </View>
-                  {armed && !online && lastSeen ? (
-                    <Text style={[styles.lastSeen, { color: colors.textFaint }]}>
-                      {lastSeen}
+                  <View style={styles.info}>
+                    <Text style={[styles.name, { color: colors.text }]} numberOfLines={1}>
+                      {name}
                     </Text>
-                  ) : null}
+                    <View style={styles.metaRow}>
+                      <StatusPill
+                        label={status.label}
+                        tone={status.tone}
+                        icon={status.icon}
+                        pulse={status.pulse}
+                      />
+                    </View>
+                    {lastSeen ? (
+                      <Text style={[styles.lastSeen, { color: colors.textFaint }]}>
+                        {lastSeen}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Icon name="arrowRight" size={16} color={colors.textFaint} />
+                </Pressable>
+
+                <View style={[styles.cardFooter, { borderColor: colors.border }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Settings for ${name}`}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/camera-settings',
+                        params: { camera: camera.cameraId, name },
+                      } as never)
+                    }
+                    style={({ pressed }) => [
+                      styles.footerAction,
+                      pressed && { opacity: 0.6 },
+                    ]}
+                  >
+                    <Icon name="gear" size={14} color={colors.textMuted} />
+                    <Text style={[styles.footerActionText, { color: colors.textMuted }]}>
+                      Settings
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${name}`}
+                    onPress={() => setConfirming(camera.pairingId)}
+                    style={({ pressed }) => [
+                      styles.footerAction,
+                      pressed && { opacity: 0.6 },
+                    ]}
+                  >
+                    <Icon name="close" size={13} color={colors.textFaint} />
+                    <Text style={[styles.footerActionText, { color: colors.textFaint }]}>
+                      Remove
+                    </Text>
+                  </Pressable>
                 </View>
-                <Icon name="arrowRight" size={16} color={colors.textFaint} />
-              </Pressable>
+              </View>
+
               {confirming === camera.pairingId ? (
                 <View
                   style={[
@@ -160,34 +227,22 @@ export default function CamerasScreen() {
                     />
                   </View>
                 </View>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${name}`}
-                  onPress={() => setConfirming(camera.pairingId)}
-                  style={({ pressed }) => [
-                    styles.removeButton,
-                    pressed && { opacity: 0.6 },
-                  ]}
-                >
-                  <Icon name="close" size={14} color={colors.textFaint} />
-                </Pressable>
-              )}
+              ) : null}
             </View>
           );
         })}
 
         {paired.length === 0 ? (
           pairedLoading ? (
-            <StateBlock icon="camera" title="Finding cameras…" />
+            <StateBlock icon="camera" title="Looking for cameras…" />
           ) : (
             <StateBlock
               icon="camera"
               title="No cameras yet"
-              body="Add a camera by scanning its QR code or entering the 6-digit pairing code shown on the camera phone."
+              body="Connect another phone to start watching. Pair it by scanning its QR code or entering the 6-digit code shown on the camera phone."
               action={
                 <Button
-                  title="Add camera"
+                  title="Add Camera"
                   onPress={() => router.push('/add-camera')}
                 />
               }
@@ -226,9 +281,9 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
   },
   addButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 13,
+    width: 40,
+    height: 40,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -237,29 +292,38 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   rowWrap: {
-    position: 'relative',
+    gap: spacing.sm,
   },
   cameraCard: {
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+  },
+  cameraMain: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    borderWidth: 1,
-    borderRadius: radius.lg,
     padding: spacing.md,
   },
   preview: {
-    width: 84,
-    height: 60,
+    width: 92,
+    height: 66,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  liveBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
   },
   info: {
     flex: 1,
-    gap: 4,
+    gap: 5,
   },
   name: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   metaRow: {
@@ -271,21 +335,28 @@ const styles = StyleSheet.create({
   lastSeen: {
     fontSize: 11,
   },
-  removeButton: {
-    position: 'absolute',
-    top: spacing.sm,
-    right: spacing.sm,
-    width: 28,
-    height: 28,
-    borderRadius: 10,
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: spacing.lg,
+    borderTopWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  footerAction: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 2,
+  },
+  footerActionText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   confirmRow: {
     borderRadius: radius.md,
     padding: spacing.md,
     gap: spacing.sm,
-    marginTop: spacing.sm,
   },
   confirmText: {
     fontSize: 12,

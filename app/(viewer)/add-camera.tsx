@@ -23,7 +23,7 @@ export default function AddCameraScreen() {
   return (
     <Screen
       title="Add camera"
-      eyebrow="FarView · Viewer"
+      eyebrow="FarView"
       onBack={() => router.back()}
     >
       <Button

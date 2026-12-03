@@ -19,10 +19,10 @@ import { StatusPill } from '../../src/components/StatusPill';
 import { Card, IconTile } from '../../src/components/ui';
 import { useAuth } from '../../src/auth/AuthProvider';
 import { useRtcStats } from '../../src/hooks/useRtcStats';
+import { useDevices } from '../../src/state/devices';
 import { useViewer } from '../../src/state/viewer';
 import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
-import { VIDEO } from '../../src/config';
 import {
   formatBytes,
   formatClock,
@@ -42,25 +42,34 @@ import type { DebugSection } from '../../src/components/DebugPanel';
 import { DebugPanel } from '../../src/components/DebugPanel';
 
 /**
- * Live camera view: video first, minimal controls. No stale video is ever
- * presented as live — when the camera drops, the overlay says so and shows
- * when it was last seen.
+ * Live camera view: the video comes first and carries no technical clutter.
+ * The camera name, connection state and settings action live in the header;
+ * signaling details and media statistics only appear inside Diagnostics.
  */
 export default function LiveScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ camera?: string }>();
+  const params = useLocalSearchParams<{ camera?: string; name?: string }>();
   const { settings, update } = useSettings();
   const { session: authSession } = useAuth();
   const { controller, lastSeenAt } = useViewer();
+  const devices = useDevices?.();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 
   const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [manualDisconnect, setManualDisconnect] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [showDetails, setShowDetails] = useState(false);
 
   const target = (params.camera ?? '').trim() || settings.cameraId;
+  const pairedCamera = devices?.cameras?.find(
+    (camera) => camera.cameraId === target,
+  );
+  const paramName =
+    typeof params.name === 'string' ? params.name.trim() : '';
+  const displayName = pairedCamera?.name || paramName || 'Camera';
+
   const connected = controller.activeCameraId !== null;
   const connectedToTarget = connected && controller.activeCameraId === target;
   const stats = useRtcStats(
@@ -95,14 +104,17 @@ export default function LiveScreen() {
   }, []);
 
   const autoConnectRef = useRef<string | null>(null);
+  const controllerRef = useRef(controller);
+  controllerRef.current = controller;
 
-  // Connect (or switch cameras) when opened for a specific camera. An
-  // explicit disconnect from the user is never overridden automatically.
+  // Start (or switch) the live view as soon as this screen opens. A deliberate
+  // disconnect from the user is never overridden automatically.
   useEffect(() => {
+    if (manualDisconnect) return;
     if (connectedToTarget || !target) return;
     if (autoConnectRef.current === target) return;
     if (!settings.signalingUrl.trim() || !authSession) {
-      setError('Sign in and set the signaling server first.');
+      setError('Sign in and set up the connection first.');
       return;
     }
     autoConnectRef.current = target;
@@ -112,14 +124,30 @@ export default function LiveScreen() {
     }
     controller.connect(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, connectedToTarget]);
+  }, [target, connectedToTarget, manualDisconnect]);
+
+  useEffect(() => {
+    setManualDisconnect(false);
+    autoConnectRef.current = null;
+  }, [target]);
+
+  // Leaving the live view always releases the viewer slot, not only when the
+  // Disconnect button is used. This lets the camera stop capture and return
+  // to its no-viewer/standby state.
+  useEffect(() => {
+    return () => {
+      controllerRef.current.disconnect();
+    };
+  }, []);
 
   const handleConnect = () => {
     if (!settings.signalingUrl.trim() || !authSession) {
-      setError('Sign in and set the signaling server first.');
+      setError('Sign in and set up the connection first.');
       return;
     }
     setError(null);
+    setManualDisconnect(false);
+    autoConnectRef.current = target;
     if (settings.cameraId !== target) {
       update({ cameraId: target });
     }
@@ -129,8 +157,18 @@ export default function LiveScreen() {
   const signaling = signalingState(controller.signaling);
   const session = sessionState(controller.phase);
   const live = controller.phase === 'live' && controller.remoteStream !== null;
-
   const lastSeen = formatLastSeen(lastSeenAt, now);
+
+  const headerStatus = manualDisconnect
+    ? {
+        label: 'Disconnected',
+        tone: 'neutral' as const,
+        icon: 'wifiOff' as const,
+        pulse: false,
+      }
+    : live
+      ? { label: 'Live', tone: 'live' as const, icon: 'eye' as const, pulse: true }
+      : session;
 
   const shareLogs = () => {
     const text =
@@ -151,6 +189,7 @@ export default function LiveScreen() {
 
   const handleDisconnect = () => {
     setFullscreen(false);
+    setManualDisconnect(true);
     controller.disconnect();
   };
 
@@ -165,12 +204,7 @@ export default function LiveScreen() {
           mirror={false}
         />
         <View style={[styles.fsTop, { top: insets.top + spacing.md }]}>
-          <StatusPill
-            label={session.label}
-            tone={session.tone}
-            icon={session.icon}
-            pulse={session.pulse}
-          />
+          <StatusPill label="Live" tone="live" icon="eye" pulse />
           <Pressable
             onPress={() => setFullscreen(false)}
             style={[
@@ -183,68 +217,132 @@ export default function LiveScreen() {
             <Text style={[styles.fsCloseText, { color: colors.text }]}>Exit</Text>
           </Pressable>
         </View>
-        <View
-          style={[styles.fsBottom, { bottom: insets.bottom + spacing.md }]}
-        >
-          <Text style={[styles.overlayText, { color: colors.text }]}>
-            {controller.activeCameraId}
-          </Text>
-          <Text style={[styles.overlayText, { color: colors.text }]}>
-            {formatDuration(
-              controller.connectedAt === null
-                ? null
-                : now - controller.connectedAt,
-            )}{' '}
-            · {formatKbps(stats.bitrateKbps)}
-          </Text>
-        </View>
       </View>
     );
   }
+
+  const showVideo = controller.remoteStream !== null && connectedToTarget;
+  const joining =
+    controller.signaling === 'idle' ||
+    controller.signaling === 'connecting' ||
+    controller.signaling === 'authenticating';
+  const otherCamera = connected && !connectedToTarget;
+  const signalingError = controller.signaling === 'error';
+
+  const placeholder = otherCamera
+    ? {
+        title: 'Another camera is live',
+        body: `You are connected to another camera. Connect to switch to “${displayName}”.`,
+      }
+    : manualDisconnect
+      ? {
+          title: 'Disconnected',
+          body: 'Tap Connect to start the live view again.',
+        }
+      : signalingError
+        ? {
+            title: 'Connection error',
+            body:
+              controller.signalingDetail ??
+              'Check the connection setup in Camera settings.',
+          }
+        : !controller.cameraOnline && joining
+          ? {
+              title: 'Connecting',
+              body: 'Joining this camera’s secure live view…',
+            }
+          : !controller.cameraOnline
+            ? {
+                title: 'Camera is offline',
+                body: 'Live video will appear when the camera reconnects.',
+              }
+            : controller.phase === 'reconnecting'
+              ? {
+                  title: 'Reconnecting',
+                  body: 'Trying to restore the live view…',
+                }
+              : controller.phase === 'failed'
+                ? {
+                    title: 'Couldn’t start the live view',
+                    body:
+                      controller.phaseDetail ??
+                      'The camera is online but the live view could not start.',
+                  }
+                : {
+                    title: 'Connecting',
+                    body: 'Establishing a secure connection with the camera…',
+                  };
 
   return (
     <>
       <StatusBar style={colors.dark ? 'light' : 'dark'} />
       <View style={[styles.flex, { backgroundColor: colors.bg }]}>
-        <View style={[styles.header, { paddingHorizontal: spacing.lg, paddingTop: insets.top + spacing.md }]}>
+        <View
+          style={[
+            styles.header,
+            { paddingHorizontal: spacing.lg, paddingTop: insets.top + spacing.md },
+          ]}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Go back"
-            onPress={() => router.back()}
+            onPress={() => {
+              controller.disconnect();
+              router.back();
+            }}
             style={({ pressed }) => [
               styles.back,
               { backgroundColor: colors.panel, borderColor: colors.border },
               pressed && { opacity: 0.6 },
             ]}
           >
-            <Text style={[styles.backGlyph, { color: colors.text }]}>‹</Text>
+            <Icon name="back" size={18} color={colors.text} />
           </Pressable>
           <View style={styles.headerText}>
-            <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-              {connectedToTarget ? controller.activeCameraId : target}
+            <Text
+              style={[styles.headerTitle, { color: colors.text }]}
+              numberOfLines={1}
+            >
+              {displayName}
             </Text>
-            <Text style={[styles.headerSubtitle, { color: colors.textFaint }]}>
-              {displaySignalingUrl(settings.signalingUrl) || 'Not configured'}
-            </Text>
+            <View style={styles.headerStatus}>
+              <StatusPill
+                label={headerStatus.label}
+                tone={headerStatus.tone}
+                icon={headerStatus.icon}
+                pulse={headerStatus.pulse}
+              />
+            </View>
           </View>
-          <StatusPill
-            label={session.label}
-            tone={session.tone}
-            icon={session.icon}
-            pulse={session.pulse}
-          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Camera settings"
+            onPress={() =>
+              router.push({
+                pathname: '/camera-settings',
+                params: { camera: target, name: displayName },
+              } as never)
+            }
+            style={({ pressed }) => [
+              styles.settingsButton,
+              { backgroundColor: colors.panel, borderColor: colors.border },
+              pressed && { opacity: 0.6 },
+            ]}
+          >
+            <Icon name="gear" size={18} color={colors.textMuted} />
+          </Pressable>
         </View>
 
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={[styles.content, { paddingHorizontal: spacing.lg }]}
+          contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          {/* Video area */}
-          <View style={[styles.stage, { backgroundColor: colors.videoBg, borderColor: colors.border }]}>
-            {controller.remoteStream && connectedToTarget ? (
+          {/* Video area — full width, no technical overlays. */}
+          <View style={[styles.stage, { backgroundColor: colors.videoBg }]}>
+            {showVideo ? (
               <RTCView
-                streamURL={controller.remoteStream.toURL()}
+                streamURL={controller.remoteStream!.toURL()}
                 style={StyleSheet.absoluteFill}
                 objectFit="contain"
                 mirror={false}
@@ -252,167 +350,149 @@ export default function LiveScreen() {
             ) : (
               <View style={styles.placeholder}>
                 <View
-                  style={[styles.placeholderIcon, { backgroundColor: colors.bgElevated }]}
+                  style={[
+                    styles.placeholderIcon,
+                    { backgroundColor: colors.bgElevated },
+                  ]}
                 >
                   <Icon
-                    name={session.icon}
+                    name={
+                      signalingError || controller.phase === 'failed'
+                        ? 'alert'
+                        : manualDisconnect
+                          ? 'wifiOff'
+                          : 'camera'
+                    }
                     size={26}
                     color={
-                      session.tone === 'bad'
+                      signalingError || controller.phase === 'failed'
                         ? colors.danger
-                        : session.tone === 'warn'
-                          ? colors.warn
-                          : colors.textFaint
+                        : colors.textMuted
                     }
                   />
                 </View>
                 <Text style={[styles.placeholderTitle, { color: colors.text }]}>
-                  {connected && !connectedToTarget
-                    ? 'Another camera is live'
-                    : controller.signaling === 'error'
-                      ? 'Signaling error'
-                      : controller.cameraOnline
-                        ? 'Negotiating…'
-                        : 'Camera offline'}
+                  {placeholder.title}
                 </Text>
-                <Text style={[styles.placeholderBody, { color: colors.textFaint }]}>
-                  {connected && !connectedToTarget
-                    ? `You are connected to “${controller.activeCameraId}”. Connect to switch to “${target}”.`
-                    : controller.signaling === 'error'
-                      ? controller.signalingDetail ??
-                        'Check the Worker URL and pairing settings.'
-                      : controller.cameraOnline
-                        ? 'The camera is online. Establishing the secure connection…'
-                        : lastSeen
-                          ? `${lastSeen}. Live video resumes automatically when the camera reconnects.`
-                          : 'The room is open. Live video starts as soon as the camera connects.'}
+                <Text style={[styles.placeholderBody, { color: colors.textMuted }]}>
+                  {placeholder.body}
                 </Text>
-                {controller.phase === 'failed' ||
-                controller.signaling === 'error' ? (
+                {!controller.cameraOnline &&
+                !joining &&
+                !manualDisconnect &&
+                lastSeen ? (
+                  <Text style={[styles.placeholderHint, { color: colors.textMuted }]}>
+                    {lastSeen}
+                  </Text>
+                ) : null}
+                {controller.phase === 'failed' || signalingError ? (
                   <Button
                     title="Retry"
                     variant="secondary"
                     compact
                     onPress={controller.retry}
                   />
-                ) : !connectedToTarget ? (
-                  <Button title="Connect" compact onPress={handleConnect} />
+                ) : manualDisconnect || !connectedToTarget ? (
+                  <Button
+                    title="Connect"
+                    compact
+                    onPress={handleConnect}
+                  />
                 ) : null}
               </View>
             )}
+          </View>
 
-            {/* Live indicator over video */}
-            {controller.remoteStream && connectedToTarget ? (
-              <View style={styles.stageTop} pointerEvents="none">
-                <StatusPill
-                  label={live ? 'Live' : session.label}
-                  tone={live ? 'live' : session.tone}
-                  icon={live ? 'eye' : session.icon}
-                  pulse={live}
+          <View style={[styles.body, { paddingHorizontal: spacing.lg }]}>
+            {/* Existing live controls only. */}
+            <View style={styles.actionRow}>
+              <Button
+                title="Fullscreen"
+                variant="secondary"
+                onPress={() => setFullscreen(true)}
+                disabled={!controller.remoteStream || !connectedToTarget}
+                style={styles.actionButton}
+              />
+              <Button
+                title="Disconnect"
+                variant="secondary"
+                onPress={handleDisconnect}
+                disabled={!connected}
+                style={styles.actionButton}
+              />
+            </View>
+
+            {error ? (
+              <View style={[styles.errorCard, { backgroundColor: colors.dangerSoft }]}>
+                <Icon name="alert" size={15} color={colors.danger} />
+                <Text style={[styles.errorText, { color: colors.danger }]}>
+                  {error}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Simple connection summary; technical detail is collapsed. */}
+            <Card style={styles.detailsCard}>
+              <View style={styles.connectionRow}>
+                <IconTile
+                  name={live ? 'eye' : 'wifi'}
+                  tone={live ? 'ok' : signalingError ? 'bad' : 'neutral'}
+                  size={38}
                 />
-                <View style={styles.badges}>
-                  <Text style={[styles.badge, { color: colors.text, backgroundColor: colors.overlay }]}>
-                    {VIDEO.height}p
+                <View style={styles.connectionText}>
+                  <Text style={[styles.connectionTitle, { color: colors.text }]}>
+                    Connection
                   </Text>
-                  <Text style={[styles.badge, { color: colors.text, backgroundColor: colors.overlay }]}>
-                    {VIDEO.frameRate} fps
-                  </Text>
-                  <Text style={[styles.badge, { color: colors.textMuted, backgroundColor: colors.overlay }]}>
-                    Audio off
+                  <Text
+                    style={[styles.connectionSubtitle, { color: colors.textMuted }]}
+                    numberOfLines={1}
+                  >
+                    {live
+                      ? 'Live video is playing'
+                      : manualDisconnect
+                        ? 'Live view disconnected'
+                        : placeholder.title}
                   </Text>
                 </View>
+                <StatusPill
+                  label={headerStatus.label}
+                  tone={headerStatus.tone}
+                  icon={headerStatus.icon}
+                />
               </View>
-            ) : null}
-
-            {controller.remoteStream && connectedToTarget ? (
-              <View style={styles.stageBottom} pointerEvents="none">
-                <Text style={[styles.overlayText, { color: colors.text }]}>
-                  {controller.activeCameraId}
-                </Text>
-                <Text style={[styles.overlayText, { color: colors.text }]}>
-                  {formatDuration(
-                    controller.connectedAt === null
-                      ? null
-                      : now - controller.connectedAt,
-                  )}{' '}
-                  · {formatKbps(stats.bitrateKbps)}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* Minimal controls */}
-          <View style={styles.actionRow}>
-            <Button
-              title="Fullscreen"
-              variant="secondary"
-              onPress={() => setFullscreen(true)}
-              disabled={!controller.remoteStream}
-              style={styles.actionButton}
-            />
-            <Button
-              title="Disconnect"
-              variant="danger"
-              onPress={handleDisconnect}
-              disabled={!connected}
-              style={styles.actionButton}
-            />
-          </View>
-
-          {error ? (
-            <View style={[styles.errorCard, { backgroundColor: colors.dangerSoft }]}>
-              <Icon name="alert" size={15} color={colors.danger} />
-              <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
-            </View>
-          ) : null}
-
-          {/* Connection details */}
-          <Card style={styles.detailsCard}>
-            <View style={styles.connectionRow}>
-              <IconTile name="shield" tone="neutral" size={38} />
-              <View style={styles.connectionText}>
-                <Text style={[styles.connectionTitle, { color: colors.text }]}>
-                  Connection
-                </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setShowDetails((value) => !value)}
+                style={({ pressed }) => [
+                  styles.detailsToggle,
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <Icon name="info" size={15} color={colors.textMuted} />
                 <Text
-                  style={[styles.connectionSubtitle, { color: colors.textFaint }]}
-                  numberOfLines={1}
+                  style={[styles.detailsToggleText, { color: colors.textMuted }]}
                 >
-                  {signaling.label} · {session.label}
+                  {showDetails ? 'Hide diagnostics' : 'Diagnostics'}
                 </Text>
-              </View>
-              <StatusPill
-                label={stats.iceType === 'unknown' ? '—' : stats.iceType}
-                tone={stats.iceType === 'relay' ? 'warn' : 'ok'}
-              />
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setShowDetails((value) => !value)}
-              style={({ pressed }) => [styles.detailsToggle, pressed && { opacity: 0.7 }]}
-            >
-              <Icon name="info" size={15} color={colors.textMuted} />
-              <Text style={[styles.detailsToggleText, { color: colors.textMuted }]}>
-                {showDetails ? 'Hide diagnostics' : 'Show diagnostics'}
-              </Text>
-              <View style={styles.detailsToggleSpacer} />
-              <Icon
-                name="back"
-                size={13}
-                color={colors.textFaint}
-                style={showDetails ? undefined : styles.chevronCollapsed}
-              />
-            </Pressable>
-            {showDetails ? (
-              <DebugPanel
-                sections={buildSections()}
-                logs={controller.entries}
-                onShare={shareLogs}
-                onClear={controller.clearLogs}
-                maxLogs={6}
-              />
-            ) : null}
-          </Card>
+                <View style={styles.detailsToggleSpacer} />
+                <Icon
+                  name="back"
+                  size={13}
+                  color={colors.textFaint}
+                  style={showDetails ? undefined : styles.chevronCollapsed}
+                />
+              </Pressable>
+              {showDetails ? (
+                <DebugPanel
+                  sections={buildSections()}
+                  logs={controller.entries}
+                  onShare={shareLogs}
+                  onClear={controller.clearLogs}
+                  maxLogs={6}
+                />
+              ) : null}
+            </Card>
+          </View>
         </ScrollView>
       </View>
     </>
@@ -425,10 +505,16 @@ export default function LiveScreen() {
       {
         title: 'Connection',
         rows: [
-          { label: 'Signaling', value: signaling.label },
-          { label: 'Session', value: session.label },
+          { label: 'Camera name', value: displayName },
+          { label: 'Camera ID', value: target || '—' },
           {
-            label: 'Camera',
+            label: 'Signaling server',
+            value: displaySignalingUrl(settings.signalingUrl) || 'not configured',
+          },
+          { label: 'Signaling', value: signaling.label },
+          { label: 'Live view', value: headerStatus.label },
+          {
+            label: 'Camera status',
             value: controller.cameraOnline ? 'online' : 'offline',
           },
           {
@@ -469,39 +555,40 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   back: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
   },
-  backGlyph: {
-    fontSize: 26,
-    lineHeight: 28,
-    marginTop: -2,
-  },
   headerText: {
     flex: 1,
-    gap: 1,
+    gap: 4,
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: -0.3,
   },
-  headerSubtitle: {
-    fontSize: 11,
+  headerStatus: {
+    flexDirection: 'row',
+  },
+  settingsButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
   },
   content: {
     paddingBottom: spacing.xxl,
-    gap: spacing.md,
   },
   stage: {
+    width: '100%',
     aspectRatio: 16 / 9,
-    borderRadius: radius.lg,
     overflow: 'hidden',
-    borderWidth: 1,
   },
   placeholder: {
     flex: 1,
@@ -524,52 +611,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   placeholderBody: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
     maxWidth: 420,
   },
-  stageTop: {
-    position: 'absolute',
-    top: spacing.md,
-    left: spacing.md,
-    right: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
+  placeholderHint: {
+    fontSize: 11,
   },
-  badges: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  badge: {
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-    overflow: 'hidden',
-  },
-  stageBottom: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    bottom: spacing.md,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    backgroundColor: 'rgba(10, 14, 19, 0.72)',
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  overlayText: {
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.4,
+  body: {
+    gap: spacing.md,
+    paddingTop: spacing.lg,
   },
   actionRow: {
     flexDirection: 'row',
@@ -648,17 +700,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.6,
-  },
-  fsBottom: {
-    position: 'absolute',
-    left: spacing.lg,
-    right: spacing.lg,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    backgroundColor: 'rgba(10, 14, 19, 0.72)',
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
   },
 });

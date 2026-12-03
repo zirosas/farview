@@ -240,7 +240,7 @@ export function PairingClaimFlow({
         <TextInput
           value={cameraNameDraft}
           onChangeText={setCameraNameDraft}
-          placeholder="e.g. Front door"
+          placeholder="e.g. Living Room"
           style={[
             styles.nameInput,
             {
@@ -262,10 +262,10 @@ export function PairingClaimFlow({
       <StateBlock
         icon="check"
         title="Camera added"
-        body="The camera now appears in your dashboard. Live view starts whenever the camera is online."
+        body="The camera now appears on Home. Live view starts whenever the camera is online."
         action={
           <Button
-            title="Go to dashboard"
+            title="Go to Home"
             onPress={() => {
               onDone?.();
               router.replace('/home');
@@ -285,7 +285,7 @@ export function PairingClaimFlow({
           <Card style={styles.introCard}>
             <Icon name="info" size={16} color={colors.primary} />
             <Text style={[styles.introText, { color: colors.textMuted }]}>
-              On the camera phone, open Camera Mode and read its 6-digit
+              On the camera phone, choose Use as Camera and read its 6-digit
               pairing code — or scan its QR with this phone&apos;s camera app
               and tap the link to pair automatically.
             </Text>

@@ -37,7 +37,7 @@ export default function PairScreen() {
       return (
         <Screen
           title="Pair camera"
-          eyebrow="FarView · Viewer"
+          eyebrow="FarView"
           onBack={() => router.back()}
         >
           <View style={[styles.warnCard, { backgroundColor: colors.warnSoft }]}>
@@ -72,7 +72,7 @@ export default function PairScreen() {
     return (
       <Screen
         title="Pair camera"
-        eyebrow="FarView · Viewer"
+        eyebrow="FarView"
         onBack={() => router.back()}
       >
         <PairingClaimFlow mode="token" token={deepLinkToken} />

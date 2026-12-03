@@ -22,17 +22,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../src/components/Button';
 import { DebugPanel, type DebugSection } from '../src/components/DebugPanel';
 import { Icon } from '../src/components/Icon';
-import { StatusPill } from '../src/components/StatusPill';
+import { StatusPill, type StatusTone } from '../src/components/StatusPill';
 import { useBattery } from '../src/hooks/useBattery';
 import { useCameraController } from '../src/hooks/useCameraController';
 import { loadCameraCredentials } from '../src/pairing/device';
 import { useRtcStats } from '../src/hooks/useRtcStats';
 import { useSettings } from '../src/settings';
-import {
-  forcedDarkTheme,
-  spacing,
-  radius,
-} from '../src/theme';
+import { forcedDarkTheme, spacing, radius } from '../src/theme';
 import {
   formatBytes,
   formatClock,
@@ -47,9 +43,9 @@ import { displaySignalingUrl } from '../src/utils/signalingUrl';
 import { sessionState, signalingState } from '../src/utils/uiState';
 
 /**
- * Camera Mode — a standalone, always-dark screen built for long-running
- * operation. No tab bar, minimal controls: preview, status, screen saver and
- * stop monitoring.
+ * Use as Camera — a standalone, always-dark screen built for long-running
+ * operation. It shows the camera preview, whether this phone is available,
+ * how many viewers are connected, and where to find the pairing code.
  */
 export default function CameraScreen() {
   const router = useRouter();
@@ -139,7 +135,8 @@ export default function CameraScreen() {
 
   const signaling = signalingState(controller.signaling);
   const session = sessionState(controller.phase);
-  const streaming = controller.localStream !== null;
+  const viewerConnected = controller.viewerId !== null;
+  const cameraName = settings.deviceName.trim() || 'This phone';
   const uptime =
     controller.streamStartedAt === null
       ? null
@@ -147,6 +144,15 @@ export default function CameraScreen() {
 
   const localTrack = controller.localStream?.getVideoTracks()[0];
   const localSettings = localTrack?.getSettings();
+
+  const cameraState: { label: string; tone: StatusTone; icon: 'camera' | 'refresh' | 'wifiOff'; pulse?: boolean } =
+    !controller.running
+      ? { label: 'Offline', tone: 'neutral', icon: 'wifiOff' }
+      : controller.signaling === 'online'
+        ? { label: 'Online', tone: 'primary', icon: 'camera' }
+        : controller.signaling === 'error'
+          ? { label: 'Offline', tone: 'bad', icon: 'wifiOff' }
+          : { label: 'Connecting', tone: 'warn', icon: 'refresh', pulse: true };
 
   const shareLogs = () => {
     const text =
@@ -169,8 +175,10 @@ export default function CameraScreen() {
     {
       title: 'Connection',
       rows: [
+        { label: 'Camera name', value: cameraName },
+        { label: 'Camera', value: controller.running ? 'on' : 'off' },
         { label: 'Signaling', value: signaling.label },
-        { label: 'Session', value: session.label },
+        { label: 'Live view', value: session.label },
         {
           label: 'PeerConnection',
           value: controller.pc?.connectionState ?? '—',
@@ -224,32 +232,35 @@ export default function CameraScreen() {
         edges={['top', 'bottom', 'left', 'right']}
       >
         <View style={styles.flex}>
-          {/* Top status bar */}
+          {/* Camera identity and availability */}
           <View style={[styles.statusRow, { paddingHorizontal: spacing.lg }]}>
             <View style={styles.statusRowLeft}>
-              <StatusPill
-                label={streaming ? 'Monitoring' : 'Standby'}
-                tone={streaming ? 'live' : 'neutral'}
-                icon={streaming ? 'eye' : 'power'}
-                pulse={streaming}
-              />
-              <StatusPill
-                label={battery.label}
-                tone={battery.tone}
-                icon={battery.icon}
-              />
-            </View>
-            <View style={styles.statusRowRight}>
-              <Text style={[styles.uptime, { color: colors.textMuted }]}>
-                {formatDuration(uptime)}
+              <Text
+                style={[styles.cameraName, { color: colors.text }]}
+                numberOfLines={1}
+              >
+                {cameraName}
               </Text>
-              <Button
-                title="Pair QR"
-                variant="ghost"
-                compact
-                onPress={() => router.push('/camera-pair')}
-              />
+              <View style={styles.pillRow}>
+                <StatusPill
+                  label={cameraState.label}
+                  tone={cameraState.tone}
+                  icon={cameraState.icon}
+                  pulse={cameraState.pulse}
+                />
+                <StatusPill
+                  label={viewerConnected ? '1 viewer' : 'No viewers'}
+                  tone={viewerConnected ? 'live' : 'neutral'}
+                  icon={viewerConnected ? 'eye' : 'eyeOff'}
+                  pulse={viewerConnected}
+                />
+              </View>
             </View>
+            <StatusPill
+              label={battery.label}
+              tone={battery.tone}
+              icon={battery.icon}
+            />
           </View>
 
           {/* Preview */}
@@ -279,41 +290,69 @@ export default function CameraScreen() {
                       <Text
                         style={[styles.screenSaverMeta, { color: colors.textMuted }]}
                       >
-                        Monitoring · {formatDuration(uptime)}
+                        Camera on · {formatDuration(uptime)}
                       </Text>
                     </View>
                   </Pressable>
+                  {!screenSaver ? (
+                    <View style={styles.stageTop} pointerEvents="none">
+                      <Text
+                        style={[
+                          styles.previewBadge,
+                          { color: colors.text, backgroundColor: colors.overlay },
+                        ]}
+                      >
+                        Preview
+                      </Text>
+                      <StatusPill
+                        label={viewerConnected ? '1 viewer' : 'No viewers'}
+                        tone={viewerConnected ? 'live' : 'neutral'}
+                        icon={viewerConnected ? 'eye' : 'eyeOff'}
+                        pulse={viewerConnected}
+                      />
+                    </View>
+                  ) : null}
                 </>
               ) : (
                 <View style={styles.standby}>
                   <View style={[styles.standbyIcon, { backgroundColor: colors.panel }]}>
                     <Icon
-                      name={session.icon}
+                      name={
+                        !controller.running
+                          ? 'camera'
+                          : controller.phase === 'failed' ||
+                              controller.signaling === 'error'
+                            ? 'alert'
+                            : 'camera'
+                      }
                       size={28}
                       color={
-                        session.tone === 'bad'
+                        controller.phase === 'failed' ||
+                        controller.signaling === 'error'
                           ? colors.danger
-                          : session.tone === 'warn'
-                            ? colors.warn
-                            : colors.textFaint
+                          : colors.textMuted
                       }
                     />
                   </View>
                   <Text style={[styles.standbyTitle, { color: colors.text }]}>
-                    {controller.phase === 'failed'
-                      ? 'Camera unavailable'
-                      : controller.signaling === 'error'
-                        ? 'Signaling unavailable'
-                        : 'Waiting for a viewer'}
+                    {!controller.running
+                      ? 'Camera off'
+                      : controller.phase === 'failed'
+                        ? 'Camera unavailable'
+                        : controller.signaling === 'error'
+                          ? 'Connection error'
+                          : 'Ready to pair'}
                   </Text>
                   <Text style={[styles.standbyBody, { color: colors.textMuted }]}>
-                    {controller.phase === 'failed'
-                      ? controller.phaseDetail ??
-                        'The camera could not be started. Retry below.'
-                      : controller.signaling === 'error'
-                        ? controller.signalingDetail ??
-                          'Check the signaling URL in Settings.'
-                        : 'Capture is off. No video is encoded or transmitted until a viewer connects.'}
+                    {!controller.running
+                      ? 'Start the camera when you are ready to share a live view.'
+                      : controller.phase === 'failed'
+                        ? controller.phaseDetail ??
+                          'The camera could not be started. Retry below.'
+                        : controller.signaling === 'error'
+                          ? controller.signalingDetail ??
+                            'Check the signaling URL in Settings.'
+                          : 'Open FarView on another phone and pair with this camera. Your preview appears when someone starts watching.'}
                   </Text>
                   {controller.permission === 'denied' ? (
                     <Button
@@ -331,30 +370,44 @@ export default function CameraScreen() {
                       compact
                     />
                   ) : null}
-                  <Text style={[styles.standbyId, { color: colors.textFaint }]}>
-                    Camera · {credentials?.cameraId ?? '—'}
-                  </Text>
+                  {controller.signaling === 'error' ? (
+                    <Button
+                      title="Reconnect"
+                      onPress={controller.reconnectSignaling}
+                      variant="secondary"
+                      compact
+                    />
+                  ) : null}
                 </View>
               )}
-
-              {!screenSaver && streaming ? (
-                <View style={styles.stageTop} pointerEvents="none">
-                  <StatusPill
-                    label={controller.viewerId ? 'Viewer connected' : 'No viewer'}
-                    tone={controller.viewerId ? 'live' : 'neutral'}
-                    icon={controller.viewerId ? 'eye' : 'power'}
-                    pulse={Boolean(controller.viewerId)}
-                  />
-                  <Text style={[styles.stageMeta, { color: colors.text }]}>
-                    {formatResolution(localSettings?.width, localSettings?.height)} ·{' '}
-                    {formatKbps(stats.bitrateKbps)}
-                  </Text>
-                </View>
-              ) : null}
             </View>
 
             {/* Controls */}
             <View style={[styles.controls, { paddingHorizontal: spacing.lg }]}>
+              <View style={styles.controlRow}>
+                <Button
+                  title={controller.running ? 'Stop camera' : 'Start camera'}
+                  variant={controller.running ? 'secondary' : 'primary'}
+                  onPress={
+                    controller.running
+                      ? controller.stopCamera
+                      : controller.startCamera
+                  }
+                  style={styles.controlButton}
+                />
+                <Button
+                  title="Pairing QR / code"
+                  variant="secondary"
+                  onPress={() => router.push('/camera-pair')}
+                  style={styles.controlButton}
+                  accessibilityLabel="Pairing QR code / Pairing code"
+                />
+              </View>
+              <Text style={[styles.controlHint, { color: colors.textFaint }]}>
+                Pairing QR code / Pairing code: opens a QR code and a 6-digit
+                code on this phone for a new viewer.
+              </Text>
+
               <View style={styles.screenSaverRow}>
                 <View style={styles.screenSaverText}>
                   <Text style={[styles.screenSaverTitle, { color: colors.text }]}>
@@ -371,27 +424,7 @@ export default function CameraScreen() {
                   thumbColor={screenSaver ? colors.primary : colors.textFaint}
                 />
               </View>
-              <View style={styles.controlRow}>
-                <Button
-                  title={streaming ? 'Stop' : 'Stopped'}
-                  variant={streaming ? 'danger' : 'ghost'}
-                  onPress={controller.stopStreaming}
-                  disabled={!controller.viewerId}
-                  style={styles.controlButton}
-                />
-                <Button
-                  title="Reconnect"
-                  variant="ghost"
-                  onPress={controller.reconnectSignaling}
-                  style={styles.controlButton}
-                />
-                <Button
-                  title="Pair viewer"
-                  variant="secondary"
-                  onPress={() => router.push('/camera-pair')}
-                  style={styles.controlButton}
-                />
-              </View>
+
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setShowDetails((value) => !value)}
@@ -416,7 +449,10 @@ export default function CameraScreen() {
             {showDetails ? (
               <ScrollView
                 style={styles.detailsScroll}
-                contentContainerStyle={[styles.detailsContent, { paddingHorizontal: spacing.lg }]}
+                contentContainerStyle={[
+                  styles.detailsContent,
+                  { paddingHorizontal: spacing.lg },
+                ]}
                 showsVerticalScrollIndicator={false}
               >
                 <DebugPanel
@@ -450,20 +486,19 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   statusRowLeft: {
+    flex: 1,
+    gap: 5,
+  },
+  cameraName: {
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  pillRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    flex: 1,
-  },
-  uptime: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  statusRowRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
+    flexWrap: 'wrap',
   },
   bodyPortrait: {
     flexDirection: 'column',
@@ -501,13 +536,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     maxWidth: 420,
   },
-  standbyId: {
-    fontSize: 10,
-    letterSpacing: 1,
-    marginTop: spacing.sm,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
   screenSaverOverlay: {
     position: 'absolute',
     top: 0,
@@ -543,11 +571,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  stageMeta: {
+  previewBadge: {
     fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.4,
-    backgroundColor: 'rgba(10, 14, 19, 0.72)',
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
     borderRadius: radius.pill,
     paddingHorizontal: 8,
     paddingVertical: 4,
@@ -557,6 +585,18 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingTop: spacing.md,
     paddingBottom: spacing.md,
+  },
+  controlRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  controlButton: {
+    flex: 1,
+  },
+  controlHint: {
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
   },
   screenSaverRow: {
     flexDirection: 'row',
@@ -574,13 +614,6 @@ const styles = StyleSheet.create({
   screenSaverHint: {
     fontSize: 12,
     lineHeight: 16,
-  },
-  controlRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  controlButton: {
-    flex: 1,
   },
   detailsToggle: {
     flexDirection: 'row',
