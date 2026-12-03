@@ -4,25 +4,33 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '../../src/auth/AuthProvider';
 import { Button } from '../../src/components/Button';
+import { useSettings } from '../../src/settings';
 import { useTheme, spacing } from '../../src/theme';
 
-/** Landing screen after a confirmation / magic link has been exchanged. */
+/** Landing screen after an email link or OAuth callback has been exchanged. */
 export default function AuthCallbackScreen() {
   const router = useRouter();
   const { ready, session } = useAuth();
+  const { settings } = useSettings();
   const { colors } = useTheme();
 
   useEffect(() => {
     if (!ready || !session) return;
-    const timer = setTimeout(() => router.replace('/' as never), 700);
+    const destination =
+      settings.mode === 'viewer'
+        ? '/home'
+        : settings.mode === 'camera'
+          ? '/camera'
+          : '/mode';
+    const timer = setTimeout(() => router.replace(destination as never), 700);
     return () => clearTimeout(timer);
-  }, [ready, router, session]);
+  }, [ready, router, session, settings.mode]);
 
   return (
     <View style={[styles.center, { backgroundColor: colors.bg }]}>
       <ActivityIndicator color={colors.primary} size="large" />
       <Text style={[styles.title, { color: colors.text }]}>
-        {session ? 'Email confirmed' : 'Finishing sign-in…'}
+        {session ? 'Signed in' : 'Finishing sign-in…'}
       </Text>
       <Text style={[styles.body, { color: colors.textMuted }]}>
         {session

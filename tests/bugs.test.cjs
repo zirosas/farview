@@ -1,0 +1,241 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const ts = require('typescript');
+const vm = require('node:vm');
+
+const root = path.join(__dirname, '..');
+
+function load(sourcePath, mocks) {
+  const source = fs.readFileSync(path.join(root, sourcePath), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, {
+    exports,
+    require: (id) => {
+      if (!(id in mocks)) throw new Error(`Unmocked import: ${id}`);
+      return mocks[id];
+    },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout,
+    clearTimeout,
+    Date,
+  }, { filename: sourcePath });
+  return exports;
+}
+
+function nodes(tree, predicate, found = []) {
+  if (!tree || typeof tree !== 'object') return found;
+  if (predicate(tree)) found.push(tree);
+  for (const child of [tree.props?.children].flat(Infinity)) nodes(child, predicate, found);
+  return found;
+}
+
+test('dashboard lists every paired camera and shows the active video', () => {
+  const navigation = [];
+  const updates = [];
+  const settings = { signalingUrl: 'https://example.test', cameraDeviceId: '' };
+  const stream = { toURL: () => 'stream://active' };
+  const controller = {
+    activeCameraId: 'cam-first', cameraOnline: true, phase: 'live',
+    signaling: 'online', remoteStream: stream,
+    connect() {}, disconnect() {},
+  };
+  const paired = [
+    { pairingId: 'one', cameraId: 'cam-first', name: 'Front door', online: true },
+    { pairingId: 'two', cameraId: 'cam-second', name: 'Garden', online: true },
+  ];
+  const jsx = (type, props) => ({ type, props: props || {} });
+  const mocks = new Proxy({
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: { useEffect() {}, useState: (initial) => [initial, () => {}] },
+    'expo-router': { useRouter: () => ({ push: (route) => navigation.push(['push', route]), replace: (route) => navigation.push(['replace', route]) }) },
+    'react-native': {
+      Pressable: 'Pressable', StyleSheet: { create: (v) => v }, Text: 'Text',
+      View: 'View', ScrollView: 'ScrollView',
+    },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    'react-native-webrtc': { RTCView: 'RTCView' },
+    '../../src/components/Button': { Button: 'Button' },
+    '../../src/components/Icon': { Icon: 'Icon' },
+    '../../src/components/StatusPill': { StatusPill: 'StatusPill' },
+    '../../src/components/ui': { Card: 'Card', ListRow: 'ListRow', SectionHeader: 'SectionHeader', StateBlock: 'StateBlock' },
+    '../../src/auth/AuthProvider': { useAuth: () => ({ session: {} }) },
+    '../../src/state/devices': { useDevices: () => ({ cameras: paired }) },
+    '../../src/state/viewer': { useViewer: () => ({ controller, events: [], lastSeenAt: null }) },
+    '../../src/settings': { useSettings: () => ({ settings, update: (patch) => updates.push(patch) }) },
+    '../../src/theme': { useTheme: () => ({ colors: new Proxy({}, { get: () => '#000' }) }), radius: { lg: 12, md: 8 }, spacing: new Proxy({}, { get: () => 8 }) },
+    '../../src/utils/uiState': {
+      formatLastSeen: () => null,
+      sessionState: () => ({ label: 'Live', tone: 'live', icon: 'eye' }),
+      signalingState: () => ({ label: 'Online', tone: 'ok', icon: 'wifi' }),
+    },
+  }, { get(target, id) { return target[id] ?? {}; } });
+  const Home = load('app/(viewer)/home.tsx', mocks).default;
+  const tree = Home();
+  const texts = nodes(tree, (node) => node.type === 'Text')
+    .map((node) => node.props.children).flat(Infinity);
+  assert.ok(texts.includes('Front door'), 'first camera name missing');
+  assert.ok(texts.includes('Garden'), 'second camera name missing');
+  assert.equal(nodes(tree, (node) => node.type === 'RTCView' && node.props.streamURL === 'stream://active').length, 1);
+
+  controller.activeCameraId = null;
+  controller.remoteStream = null;
+  controller.phase = 'idle';
+  const idleTree = Home();
+  const idleTexts = nodes(idleTree, (node) => node.type === 'Text')
+    .map((node) => node.props.children).flat(Infinity);
+  assert.ok(idleTexts.includes('Front door'), 'paired camera disappears when disarmed');
+  assert.ok(idleTexts.includes('Garden'), 'second camera disappears when disarmed');
+  assert.equal(nodes(idleTree, (node) => node.type === 'RTCView').length, 0);
+
+  const cameraMode = nodes(idleTree, (node) => node.type === 'Button' && node.props.title === 'Camera Mode')[0];
+  assert.ok(cameraMode, 'Viewer home has no visible way back to Camera Mode');
+  cameraMode.props.onPress();
+  assert.equal(updates.at(-1).mode, 'camera');
+  assert.deepEqual(navigation.at(-1), ['replace', '/camera-pair']);
+
+  settings.cameraDeviceId = 'registered-camera';
+  cameraMode.props.onPress();
+  assert.deepEqual(navigation.at(-1), ['replace', '/camera']);
+});
+
+test('viewer keeps ICE received before the SDP offer', async () => {
+  let peer;
+  class Peer {
+    constructor() { this.candidates = []; peer = this; }
+    async setRemoteDescription() {}
+    async addIceCandidate(candidate) { this.candidates.push(candidate); }
+    async createAnswer() { return { sdp: 'answer' }; }
+    async setLocalDescription() {}
+    close() {}
+  }
+  const { ViewerSession } = load('src/webrtc/viewerSession.ts', {
+    'react-native-webrtc': { RTCPeerConnection: Peer, MediaStream: class {} },
+    '../config': { TIMING: { iceDisconnectGraceMs: 8000 } },
+  });
+  const session = new ViewerSession({
+    ice: { iceServers: [], iceTransportPolicy: 'all' },
+    sendSignal() {}, onRemoteStream() {}, onPeerConnection() {},
+    onPhase() {}, onConnected() {}, log() {},
+  });
+  session.handleSignal({ kind: 'ice', candidate: { candidate: 'early' } });
+  session.handleSignal({ kind: 'offer', sdp: 'offer' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(peer.candidates.length, 1, 'early candidate was discarded');
+  assert.equal(peer.candidates[0].candidate, 'early');
+});
+
+test('signaling accepts a realistic Supabase access token in viewer hello', () => {
+  const { parseClientMessage } = load('shared/protocol.ts', {});
+  const token = `eyJhbGciOiJIUzI1NiJ9.${'a'.repeat(900)}.signature`;
+  const hello = {
+    type: 'hello', protocol: 1, role: 'viewer',
+    cameraId: 'cam-z5brwqtp71', clientId: 'view-mock-1', token,
+  };
+  assert.ok(parseClientMessage(JSON.stringify(hello)), 'viewer hello was rejected as malformed');
+});
+
+function renderLive(controller, cameraParam = 'cam-live') {
+  const jsx = (type, props) => ({ type, props: props || {} });
+  const settings = { signalingUrl: 'https://example.test', cameraId: 'cam-live' };
+  const stats = {
+    bitrateKbps: 900, fps: 15, bytes: 10_000, packetsLost: 0,
+    packetLossPct: 0, rttMs: 20, jitterMs: 1, width: 1280, height: 720,
+    iceType: 'direct', localCandidateType: 'host', remoteCandidateType: 'host',
+    qualityLimitationReason: null, frames: 100,
+  };
+  const mocks = new Proxy({
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    react: {
+      useEffect() {},
+      useRef: () => ({ current: null }),
+      useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    },
+    'expo-router': {
+      useRouter: () => ({ back() {}, replace() {}, push() {} }),
+      useLocalSearchParams: () => ({ camera: cameraParam }),
+    },
+    'expo-screen-orientation': {
+      lockAsync: () => Promise.resolve(),
+      OrientationLock: { LANDSCAPE: 'landscape', PORTRAIT_UP: 'portrait' },
+    },
+    'expo-status-bar': { StatusBar: 'StatusBar' },
+    'react-native': {
+      Pressable: 'Pressable', ScrollView: 'ScrollView', Share: {},
+      StyleSheet: { create: (v) => v, absoluteFill: { position: 'absolute' } },
+      Text: 'Text', View: 'View',
+    },
+    'react-native-safe-area-context': {
+      useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    },
+    'react-native-webrtc': { RTCView: 'RTCView' },
+    '../../src/components/Button': { Button: 'Button' },
+    '../../src/components/Icon': { Icon: 'Icon' },
+    '../../src/components/StatusPill': { StatusPill: 'StatusPill' },
+    '../../src/components/ui': { Card: 'Card', IconTile: 'IconTile' },
+    '../../src/components/DebugPanel': { DebugPanel: 'DebugPanel' },
+    '../../src/auth/AuthProvider': { useAuth: () => ({ session: {} }) },
+    '../../src/hooks/useRtcStats': { useRtcStats: () => stats },
+    '../../src/state/viewer': { useViewer: () => ({ controller, lastSeenAt: null }) },
+    '../../src/settings': { useSettings: () => ({ settings, update() {} }) },
+    '../../src/theme': {
+      useTheme: () => ({ colors: new Proxy({}, { get: () => '#000' }), dark: false }),
+      radius: { lg: 12, md: 8, sm: 4, pill: 99 },
+      spacing: new Proxy({}, { get: () => 8 }),
+    },
+    '../../src/config': { VIDEO: { height: 720, frameRate: 15 } },
+    '../../src/utils/format': new Proxy({}, { get: () => () => '' }),
+    '../../src/utils/signalingUrl': { displaySignalingUrl: () => 'example.test' },
+    '../../src/utils/uiState': {
+      formatLastSeen: () => null,
+      sessionState: () => ({ label: 'Live', tone: 'live', icon: 'eye', pulse: true }),
+      signalingState: () => ({ label: 'Online', tone: 'ok', icon: 'wifi' }),
+    },
+  }, { get(target, id) { return target[id] ?? {}; } });
+  return load('app/(viewer)/live.tsx', mocks).default();
+}
+
+function liveController(overrides = {}) {
+  return {
+    activeCameraId: 'cam-live', cameraOnline: true, phase: 'live',
+    signaling: 'online', signalingDetail: undefined, phaseDetail: undefined,
+    remoteStream: null, pc: null, connectedAt: Date.now(), entries: [],
+    connect() {}, disconnect() {}, retry() {}, clearLogs() {},
+    ...overrides,
+  };
+}
+
+test('live screen renders the received stream for the target camera', () => {
+  const stream = { toURL: () => 'stream://live' };
+  const tree = renderLive(liveController({ remoteStream: stream }));
+  assert.equal(
+    nodes(tree, (node) => node.type === 'RTCView' && node.props.streamURL === 'stream://live').length,
+    1,
+    'the live screen did not render the received MediaStream',
+  );
+});
+
+test('live screen never shows a stale stream from another camera', () => {
+  const stream = { toURL: () => 'stream://stale' };
+  const tree = renderLive(
+    liveController({ remoteStream: stream, activeCameraId: 'cam-other' }),
+    'cam-live',
+  );
+  assert.equal(nodes(tree, (node) => node.type === 'RTCView').length, 0);
+
+  const disconnected = renderLive(liveController({ remoteStream: null }));
+  assert.equal(nodes(disconnected, (node) => node.type === 'RTCView').length, 0);
+  const texts = nodes(disconnected, (node) => node.type === 'Text')
+    .map((node) => node.props.children).flat(Infinity);
+  assert.ok(texts.includes('Negotiating…'), 'no explanation shown while waiting for video');
+});

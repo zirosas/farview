@@ -12,17 +12,19 @@ import { Screen } from '../../src/components/Screen';
 import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
 
-/** Email + password sign-in. */
+/** Email/password or Google sign-in. */
 export default function SignInScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ next?: string }>();
-  const { signIn } = useAuth();
+  const params = useLocalSearchParams<{ next?: string; oauthError?: string }>();
+  const { signIn, signInWithGoogle } = useAuth();
   const { settings } = useSettings();
   const { colors } = useTheme();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    typeof params.oauthError === 'string' ? params.oauthError : null,
+  );
   const [busy, setBusy] = useState(false);
 
   const next =
@@ -48,6 +50,18 @@ export default function SignInScreen() {
       } else {
         router.replace('/mode');
       }
+    } catch (caught) {
+      setError(authErrorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitGoogle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithGoogle();
     } catch (caught) {
       setError(authErrorMessage(caught));
     } finally {
@@ -100,6 +114,12 @@ export default function SignInScreen() {
         title="Sign in"
         onPress={() => void submit()}
         loading={busy}
+        disabled={busy}
+      />
+      <Button
+        title="Continue with Google"
+        variant="secondary"
+        onPress={() => void submitGoogle()}
         disabled={busy}
       />
 

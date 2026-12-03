@@ -207,7 +207,9 @@ export type ServerMessage =
 // ---------------------------------------------------------------------------
 
 const MAX_ID_LENGTH = 64;
-const MAX_TOKEN_LENGTH = 512;
+// Supabase access JWTs include user claims and can exceed 512 characters.
+// Keep this bounded well below MAX_MESSAGE_BYTES while allowing normal JWTs.
+const MAX_TOKEN_LENGTH = 8_192;
 const MAX_SDP_LENGTH = 200_000;
 const MAX_CANDIDATE_LENGTH = 4_096;
 

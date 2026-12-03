@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { RTCView } from 'react-native-webrtc';
 
 import { useAuth } from '../../src/auth/AuthProvider';
 import { Button } from '../../src/components/Button';
@@ -15,13 +16,11 @@ import { useTheme, radius, spacing } from '../../src/theme';
 import { formatLastSeen, sessionState, signalingState } from '../../src/utils/uiState';
 
 /**
- * Viewer dashboard: monitoring status front and centre, the armed camera
- * card and recent security events. Everything shown is derived from real
- * signalling state.
+ * Viewer dashboard: monitoring status, paired cameras and recent activity.
  */
 export default function HomeScreen() {
   const router = useRouter();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const { session: authSession } = useAuth();
   const { controller, events, lastSeenAt } = useViewer();
   const { cameras: pairedCameras } = useDevices();
@@ -72,6 +71,12 @@ export default function HomeScreen() {
     controller.disconnect();
   };
 
+  const switchToCamera = () => {
+    controller.disconnect();
+    update({ mode: 'camera' });
+    router.replace(settings.cameraDeviceId.trim() ? '/camera' : '/camera-pair');
+  };
+
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.bg }]} edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg }]}>
@@ -88,7 +93,11 @@ export default function HomeScreen() {
         />
       </View>
 
-      <View style={[styles.scroll, { paddingHorizontal: spacing.lg }]}>
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={[styles.scroll, { paddingHorizontal: spacing.lg }]}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Monitoring status */}
         <Card style={styles.monitorCard}>
           <View style={styles.monitorTop}>
@@ -157,12 +166,18 @@ export default function HomeScreen() {
                 style={styles.monitorButton}
               />
             )}
+            <Button
+              title="Camera Mode"
+              variant="secondary"
+              onPress={switchToCamera}
+              style={styles.monitorButton}
+            />
           </View>
         </Card>
 
-        {/* Armed camera */}
+        {/* Paired cameras */}
         <SectionHeader
-          title="Camera"
+          title="Cameras"
           action={
             <Pressable
               accessibilityRole="button"
@@ -176,62 +191,68 @@ export default function HomeScreen() {
             </Pressable>
           }
         />
-        {armed ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/live')}
-            style={({ pressed }) => [
-              styles.cameraCard,
-              { backgroundColor: colors.panel, borderColor: colors.border },
-              pressed && { opacity: 0.78 },
-            ]}
-          >
-            <View
-              style={[styles.cameraPreview, { backgroundColor: colors.videoBg }]}
+        {pairedCameras.length > 0 ? pairedCameras.map((camera) => {
+          const active = controller.activeCameraId === camera.cameraId;
+          const online = active ? controller.cameraOnline : camera.online;
+          const live = active && monitoringActive && controller.remoteStream !== null;
+          return (
+            <Pressable
+              key={camera.pairingId}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${camera.name || camera.cameraId}`}
+              onPress={() => router.push({
+                pathname: '/live',
+                params: { camera: camera.cameraId },
+              } as never)}
+              style={({ pressed }) => [
+                styles.cameraCard,
+                { backgroundColor: colors.panel, borderColor: colors.border },
+                pressed && { opacity: 0.78 },
+              ]}
             >
-              <Icon
-                name={controller.remoteStream ? 'eye' : 'camera'}
-                size={30}
-                color={controller.remoteStream ? colors.primary : colors.textFaint}
-              />
-            </View>
-            <View style={styles.cameraInfo}>
-              <Text
-                style={[styles.cameraName, { color: colors.text }]}
-                numberOfLines={1}
-              >
-                {controller.activeCameraId}
-              </Text>
-              <View style={styles.cameraMetaRow}>
-                <StatusPill
-                  label={monitoringActive ? 'Live' : session.label}
-                  tone={monitoringActive ? 'live' : session.tone}
-                  icon={monitoringActive ? 'eye' : session.icon}
-                  pulse={monitoringActive}
-                />
-                <StatusPill
-                  label={controller.cameraOnline ? 'Online' : 'Offline'}
-                  tone={controller.cameraOnline ? 'ok' : 'neutral'}
-                  icon={controller.cameraOnline ? 'wifi' : 'wifiOff'}
-                />
+              <View style={[styles.cameraPreview, { backgroundColor: colors.videoBg }]}>
+                {live && controller.remoteStream ? (
+                  <RTCView
+                    streamURL={controller.remoteStream.toURL()}
+                    style={StyleSheet.absoluteFill}
+                    objectFit="cover"
+                    mirror={false}
+                    pointerEvents="none"
+                  />
+                ) : (
+                  <Icon name="camera" size={30} color={colors.textFaint} />
+                )}
               </View>
-              {!controller.cameraOnline && lastSeen ? (
-                <Text style={[styles.cameraLastSeen, { color: colors.textFaint }]}>
-                  {lastSeen}
+              <View style={styles.cameraInfo}>
+                <Text style={[styles.cameraName, { color: colors.text }]} numberOfLines={1}>
+                  {camera.name || camera.cameraId}
                 </Text>
-              ) : null}
-            </View>
-            <Icon name="arrowRight" size={16} color={colors.textFaint} />
-          </Pressable>
-        ) : (
+                <View style={styles.cameraMetaRow}>
+                  <StatusPill
+                    label={online ? 'Online' : 'Offline'}
+                    tone={online ? 'ok' : 'neutral'}
+                    icon={online ? 'wifi' : 'wifiOff'}
+                  />
+                  {live ? (
+                    <StatusPill label="Live" tone="live" icon="eye" pulse />
+                  ) : active ? (
+                    <StatusPill label={session.label} tone={session.tone} icon={session.icon} />
+                  ) : null}
+                </View>
+                {active && !online && lastSeen ? (
+                  <Text style={[styles.cameraLastSeen, { color: colors.textFaint }]}>
+                    {lastSeen}
+                  </Text>
+                ) : null}
+              </View>
+              <Icon name="arrowRight" size={16} color={colors.textFaint} />
+            </Pressable>
+          );
+        }) : (
           <StateBlock
             icon="camera"
-            title="No camera armed"
-            body={
-              pairedCameras.length === 0
-                ? 'Add a camera to start monitoring.'
-                : 'Arm the camera to start monitoring.'
-            }
+            title="No cameras yet"
+            body="Add a camera to start monitoring."
             action={
               <Button
                 title="Add camera"
@@ -270,7 +291,7 @@ export default function HomeScreen() {
             ))}
           </View>
         )}
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -402,6 +423,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   cameraInfo: {
     flex: 1,

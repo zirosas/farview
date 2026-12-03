@@ -9,6 +9,7 @@
     "prebuild": "expo prebuild --platform android && node scripts/apply-splash.mjs",
     "apk": "npm run prebuild && cd android && ./gradlew assembleDebug",
     "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/*.test.cjs\"",
     "server:dev": "npm --prefix server run dev",
     "server:deploy": "npm --prefix server run deploy",
     "server:test": "npm --prefix server test"

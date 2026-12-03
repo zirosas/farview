@@ -12,11 +12,11 @@ import { Screen } from '../../src/components/Screen';
 import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
 
-/** Email + password sign-up. */
+/** Email/password or Google account creation. */
 export default function SignUpScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ next?: string }>();
-  const { signUp } = useAuth();
+  const { signUp, signInWithGoogle } = useAuth();
   const { settings } = useSettings();
   const { colors } = useTheme();
 
@@ -59,6 +59,18 @@ export default function SignUpScreen() {
       } else {
         router.replace('/mode');
       }
+    } catch (caught) {
+      setError(authErrorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitGoogle = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithGoogle();
     } catch (caught) {
       setError(authErrorMessage(caught));
     } finally {
@@ -149,6 +161,12 @@ export default function SignUpScreen() {
         title="Create account"
         onPress={() => void submit()}
         loading={busy}
+        disabled={busy}
+      />
+      <Button
+        title="Continue with Google"
+        variant="secondary"
+        onPress={() => void submitGoogle()}
         disabled={busy}
       />
 

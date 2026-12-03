@@ -69,10 +69,13 @@ export class ViewerSession {
   // -------------------------------------------------------------------------
 
   private async handleOffer(sdp: string): Promise<void> {
+    // ICE can arrive before the offer: the camera starts gathering as soon as
+    // it sets its local description, before it sends the offer over signaling.
+    const earlyIce = this.pc ? [] : this.pendingIce;
     this.teardown();
     const generation = ++this.generation;
     this.remoteDescriptionSet = false;
-    this.pendingIce = [];
+    this.pendingIce = earlyIce;
     this.startedAt = Date.now();
     this.setPhase('connecting', 'offer received');
     this.options.log('info', 'SDP offer received');
@@ -196,7 +199,10 @@ export class ViewerSession {
   }
 
   private async handleIce(candidate: IceCandidatePayload): Promise<void> {
-    if (!this.pc) return;
+    if (!this.pc) {
+      this.pendingIce.push(candidate);
+      return;
+    }
     if (!this.remoteDescriptionSet) {
       this.pendingIce.push(candidate);
       return;

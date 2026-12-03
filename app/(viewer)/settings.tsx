@@ -377,8 +377,11 @@ export default function SettingsScreen() {
             title="Switch to Camera Mode"
             subtitle="Use this phone as a camera"
             onPress={() => {
+              controller.disconnect();
               update({ mode: 'camera' });
-              router.push('/camera' as never);
+              router.replace(
+                (settings.cameraDeviceId.trim() ? '/camera' : '/camera-pair') as never,
+              );
             }}
           />
         </Card>

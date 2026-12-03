@@ -43,7 +43,7 @@ The app ships a unified FarView brand (logo, app icon, splash screen, design tok
 
 ### Viewer Mode
 
-- **Accounts**: email + password sign-up, email verification, sign-in, password reset and account deletion, backed by Supabase Auth. Sessions are persisted in the OS keychain and refreshed automatically.
+- **Accounts**: email + password or Google sign-up/sign-in, email verification, password reset and account deletion, backed by Supabase Auth. Sessions are persisted in the OS keychain and refreshed automatically.
 - **Device pairing**: cameras pair with a 6-digit code (or QR); approval happens on the camera, sessions are single-use with a 5-minute expiry, codes are rate-limited and stored only as hashes (see `shared/pairing.ts`, `supabase/migrations/` and `server/src/pairing.ts`). Pairings and devices live in Supabase PostgreSQL scoped to the account's home, so they survive restarts and reinstalls. Live view checks home membership before signaling starts.
 - **Devices**: every camera and viewer phone registered to the account, with online/offline status, rename and removal. Removing a camera revokes its credentials and closes open streams immediately.
 - Bottom navigation: Home (dashboard), Cameras, Events, Settings.
@@ -232,11 +232,23 @@ A temporary “Force relay” switch is available under **ICE / TURN** in Viewer
 4. In **Authentication → URL Configuration**:
    - Site URL: `farview://`
    - Redirect URLs: `farview://auth/callback`, `farview://auth/recovery-callback`
+   - A redirect to `localhost:3000` means Supabase is falling back to its
+     default Site URL. Check that the two app URLs above are saved exactly.
 5. In **Authentication → Providers → Email**:
    - Enable email + password.
    - Keep “Confirm email” enabled if you want verification (recommended).
-6. Optionally disable unused providers (Google, Apple, …). FarView only uses
-   email + password.
+6. To enable **Continue with Google**, configure Google OAuth:
+   - In Google Cloud Console, create a **Web application** OAuth client. Add
+     `https://<project>.supabase.co/auth/v1/callback` as an authorized redirect
+     URI. Configure the OAuth consent screen and test users if the app is still
+     in testing mode.
+   - In **Supabase → Authentication → Providers → Google**, enable Google and
+     enter that client's ID and secret. Keep the secret in Supabase; it does not
+     belong in the app's `.env`.
+   - Keep `farview://auth/callback` in Supabase's redirect URLs from step 4.
+     The app opens Google's sign-in page in the device browser and returns to
+     FarView through that deep link.
+7. Optionally disable other unused providers (Apple, …).
 
 The app only reads homes/devices through the Worker or RLS-protected tables.
 All pairing mutations run through the Worker with the service role.
@@ -299,7 +311,7 @@ npm run android
 
 Launch the app:
 
-- **Viewer**: create an account (or sign in), pick Viewer Mode, then add a
+- **Viewer**: create an account (or sign in) with email or Google, pick Viewer Mode, then add a
   camera by scanning its QR code or entering the 6-digit code.
 - **Camera**: tap “Use this phone as a camera” (no account needed), show the
   QR/code, then approve the viewer's request.

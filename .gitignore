@@ -29,3 +29,5 @@ server/.wrangler/
 .DS_Store
 *.log
 coverage/
+
+secret/

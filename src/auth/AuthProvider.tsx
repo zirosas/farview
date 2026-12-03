@@ -16,8 +16,8 @@ import { useSettings } from '../settings';
 import { supabase, SUPABASE_CONFIGURED } from './supabase';
 
 /**
- * Supabase email/password authentication with persisted, auto-refreshed
- * sessions and deep-link handling for verification and password reset.
+ * Supabase email/password and Google authentication with persisted,
+ * auto-refreshed sessions and deep-link handling.
  */
 
 interface AuthContextValue {
@@ -31,6 +31,7 @@ interface AuthContextValue {
     displayName?: string,
   ) => Promise<{ needsVerification: boolean }>;
   signIn: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
@@ -117,7 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: email.trim(),
         password,
         options: {
-          emailRedirectTo: Linking.createURL('/auth/callback'),
+          emailRedirectTo: Linking.createURL('auth/callback'),
           data: displayName ? { full_name: displayName } : undefined,
         },
       });
@@ -136,6 +137,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabase) throw new Error('Supabase is not configured.');
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: Linking.createURL('auth/callback'),
+        skipBrowserRedirect: true,
+      },
+    });
+    if (error) throw error;
+    if (!data.url) throw new Error('Could not start Google sign-in.');
+    await Linking.openURL(data.url);
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut().catch(() => undefined);
@@ -144,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resetPassword = useCallback(async (email: string) => {
     if (!supabase) throw new Error('Supabase is not configured.');
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: Linking.createURL('/auth/recovery-callback'),
+      redirectTo: Linking.createURL('auth/recovery-callback'),
     });
     if (error) throw error;
   }, []);
@@ -181,6 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user: session?.user ?? null,
       signUp,
       signIn,
+      signInWithGoogle,
       signOut,
       resetPassword,
       updatePassword,
@@ -192,6 +208,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session,
       signUp,
       signIn,
+      signInWithGoogle,
       signOut,
       resetPassword,
       updatePassword,
@@ -210,8 +227,8 @@ export function useAuth(): AuthContextValue {
 }
 
 /**
- * Handles the return leg of Supabase email links:
- *   farview://auth/callback?code=...        (signup + recovery, PKCE)
+ * Handles the return leg of Supabase email links and Google OAuth:
+ *   farview://auth/callback?code=...        (signup + OAuth, PKCE)
  *   farview://auth/callback#access_token=.. (implicit fallback)
  */
 export function AuthLinkHandler() {
@@ -226,6 +243,19 @@ export function AuthLinkHandler() {
       try {
         const parsed = Linking.parse(url);
         const query = parsed.queryParams ?? {};
+        const oauthError =
+          typeof query.error_description === 'string'
+            ? query.error_description
+            : typeof query.error === 'string'
+              ? query.error
+              : null;
+        if (oauthError) {
+          router.replace({
+            pathname: '/auth/sign-in',
+            params: { oauthError },
+          } as never);
+          return;
+        }
         const code = typeof query.code === 'string' ? query.code : null;
 
         if (code) {
