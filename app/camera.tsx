@@ -256,11 +256,19 @@ export default function CameraScreen() {
                 />
               </View>
             </View>
-            <StatusPill
-              label={battery.label}
-              tone={battery.tone}
-              icon={battery.icon}
-            />
+            <View style={styles.statusRowRight}>
+              <StatusPill
+                label={battery.label}
+                tone={battery.tone}
+                icon={battery.icon}
+              />
+              <Button
+                title="Mode"
+                variant="ghost"
+                compact
+                onPress={() => router.push('/mode' as never)}
+              />
+            </View>
           </View>
 
           {/* Preview */}
@@ -488,6 +496,11 @@ const styles = StyleSheet.create({
   statusRowLeft: {
     flex: 1,
     gap: 5,
+  },
+  statusRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
   cameraName: {
     fontSize: 20,

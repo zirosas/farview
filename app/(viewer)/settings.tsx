@@ -369,9 +369,15 @@ export default function SettingsScreen() {
           />
         </Card>
 
-        {/* Use this phone as a camera */}
-        <SectionHeader title="Use as Camera" />
+        {/* Viewer / Camera mode */}
+        <SectionHeader title="Mode" />
         <Card style={styles.sectionCard}>
+          <ListRow
+            icon="eye"
+            title="Choose Viewer / Camera"
+            subtitle="Switch between watching cameras and using this phone as a camera"
+            onPress={() => router.push('/mode' as never)}
+          />
           <ListRow
             icon="camera"
             title="Use this phone as a camera"

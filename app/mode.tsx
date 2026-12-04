@@ -11,7 +11,7 @@ import { useTheme, radius, spacing } from '../src/theme';
 /**
  * Mode selection: watch cameras or use this phone as a camera. The choice is
  * persisted, so later launches skip this screen. Use as Camera works without
- * an account.
+ * an account. This screen is always reachable from Settings / Camera.
  */
 export default function ModeScreen() {
   const router = useRouter();
@@ -40,15 +40,15 @@ export default function ModeScreen() {
   const modes = [
     {
       icon: 'eye' as const,
-      title: 'Watch cameras',
-      body: 'See your cameras live and check in whenever you like.',
+      title: 'Viewer',
+      body: 'Watch your cameras live and check in whenever you like.',
       cta: session ? 'Open Home' : 'Sign in to watch',
       onPress: openViewer,
     },
     {
       icon: 'camera' as const,
-      title: 'Use as Camera',
-      body: 'Turn this phone into a camera. Capture only runs while someone is watching.',
+      title: 'Camera',
+      body: 'Turn this phone into a live camera. Capture only runs while someone is watching.',
       cta: 'Open camera',
       onPress: openCamera,
     },
@@ -57,7 +57,8 @@ export default function ModeScreen() {
   return (
     <Screen title="Choose a mode" eyebrow="FarView" onBack={() => router.back()}>
       <Text style={[styles.lead, { color: colors.textMuted }]}>
-        You can switch modes at any time from Settings.
+        Choose Viewer to watch your cameras, or Camera to use this phone as a
+        live camera. You can switch modes at any time from Settings.
       </Text>
       <View style={styles.modeRow}>
         {modes.map((mode) => (
