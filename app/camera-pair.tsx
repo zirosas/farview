@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '../src/components/Button';
+import { Icon } from '../src/components/Icon';
 import { QrCode } from '../src/components/QrCode';
 import { StatusPill } from '../src/components/StatusPill';
 import { StateBlock } from '../src/components/ui';
@@ -222,6 +223,23 @@ export default function CameraPairScreen() {
     void beginPairing();
   }, [beginPairing, makeClient, sessionId, stopPolling]);
 
+  /** Leave the pairing screen and release the open session. */
+  const leave = useCallback(() => {
+    if (sessionId) {
+      void makeClient().cancelSession(sessionId).catch(() => {});
+    }
+    stopPolling();
+    // An unpaired camera screen immediately redirects back here, so sending
+    // the user to mode selection avoids that bounce.
+    if (!settings.cameraDeviceId.trim()) {
+      router.replace('/mode');
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/camera');
+    }
+  }, [makeClient, router, sessionId, settings.cameraDeviceId, stopPolling]);
+
   const secondsLeft =
     expiresAt === null ? null : Math.max(0, Math.ceil((expiresAt - now) / 1000));
   const expired = secondsLeft !== null && secondsLeft <= 0;
@@ -232,7 +250,21 @@ export default function CameraPairScreen() {
       edges={['top', 'bottom', 'left', 'right']}
     >
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>Pair a viewer</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          onPress={leave}
+          style={({ pressed }) => [
+            styles.back,
+            { backgroundColor: colors.panel, borderColor: colors.border },
+            pressed && { opacity: 0.6 },
+          ]}
+        >
+          <Icon name="back" size={18} color={colors.text} />
+        </Pressable>
+        <View style={styles.headerText}>
+          <Text style={[styles.title, { color: colors.text }]}>Pair a viewer</Text>
+        </View>
         {stage === 'waiting' && !expired ? (
           <StatusPill label="Waiting" tone="primary" icon="refresh" />
         ) : stage === 'pending-approval' ? (
@@ -244,6 +276,11 @@ export default function CameraPairScreen() {
         ) : null}
       </View>
 
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
       {stage === 'error' ? (
         <StateBlock
           icon="alert"
@@ -255,7 +292,7 @@ export default function CameraPairScreen() {
               <Button
                 title="Back"
                 variant="secondary"
-                onPress={() => router.back()}
+                onPress={leave}
               />
             </View>
           }
@@ -331,17 +368,12 @@ export default function CameraPairScreen() {
             <Button
               title="Cancel"
               variant="ghost"
-              onPress={() => {
-                if (sessionId) {
-                  void makeClient().cancelSession(sessionId).catch(() => {});
-                }
-                stopPolling();
-                router.back();
-              }}
+              onPress={leave}
             />
           </View>
         </>
       )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -349,19 +381,38 @@ export default function CameraPairScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    gap: spacing.md,
     paddingHorizontal: spacing.lg,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+  },
+  back: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  headerText: {
+    flex: 1,
+    gap: 1,
   },
   title: {
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: -0.4,
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    gap: spacing.md,
+    paddingBottom: spacing.xl,
   },
   codeBlock: {
     alignItems: 'center',
@@ -409,7 +460,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   footerRow: {
-    marginTop: 'auto',
+    marginTop: spacing.md,
     paddingBottom: spacing.md,
   },
 });

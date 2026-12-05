@@ -84,6 +84,7 @@ export const ICON_NAMES = [
   'filter',
   'power',
   'arrowRight',
+  'person',
   'activity',
   'info',
   'trash',
@@ -202,6 +203,10 @@ export const ICON_SPECS: Record<IconName, Shape[]> = {
     line(10.2, 5.4, 13.4, 18.8),
     line(13.4, 18.8, 16.2, 12),
     { kind: 'bar', x: 16, y: 10.9, w: 5.4, h: 2.2, rr: 1.1 },
+  ],
+  person: [
+    { kind: 'ring', x: 12, y: 8.2, r: 3.6, t: 2 },
+    { kind: 'arc', x: 12, y: 16.6, r: 6.4, t: 2, half: 'bottom' },
   ],
   info: [
     { kind: 'ring', x: 12, y: 12, r: 8.6, t: 2 },

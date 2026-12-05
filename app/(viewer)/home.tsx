@@ -1,33 +1,33 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { RTCView } from 'react-native-webrtc';
 
+import favicon from '../../assets/favicon.png';
 import { Button } from '../../src/components/Button';
 import { Icon } from '../../src/components/Icon';
-import { StatusPill, type StatusTone } from '../../src/components/StatusPill';
-import {
-  Card,
-  ListRow,
-  SectionHeader,
-  StateBlock,
-} from '../../src/components/ui';
+import { StatusPill } from '../../src/components/StatusPill';
+import { IconTile, SectionHeader, StateBlock } from '../../src/components/ui';
 import { useDevices } from '../../src/state/devices';
-import { useViewer, type SecurityEvent } from '../../src/state/viewer';
+import { useViewer } from '../../src/state/viewer';
 import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
 import { formatLastSeen } from '../../src/utils/uiState';
 
 /**
- * Home is camera-first: the paired cameras are the main content. There is no
- * global monitoring state — opening a camera goes straight to its live view.
+ * Camera-first dashboard. The paired cameras are the main content; the
+ * monitoring card, mode switch and camera list are all on one screen.
  */
 export default function HomeScreen() {
   const router = useRouter();
   const { settings, update } = useSettings();
-  const { controller, events, lastSeenAt } = useViewer();
-  const { cameras: pairedCameras, devices = [] } = useDevices();
+  const { controller, lastSeenAt } = useViewer();
+  const {
+    cameras: pairedCameras,
+    devices = [],
+    refresh: refreshDevices,
+  } = useDevices();
   const { colors } = useTheme();
   const [now, setNow] = useState(Date.now());
 
@@ -36,12 +36,24 @@ export default function HomeScreen() {
     return () => clearInterval(timer);
   }, []);
 
-  const recent = events.slice(0, 3);
-
-  const cameraName = (cameraId: string): string => {
-    const camera = pairedCameras.find((entry) => entry.cameraId === cameraId);
-    return camera?.name || cameraId;
-  };
+  const mode = settings.mode || 'viewer';
+  const onlineCount = pairedCameras.reduce((count, camera) => {
+    const active = controller.activeCameraId === camera.cameraId;
+    const record = devices.find(
+      (device) =>
+        device.cameraId === camera.cameraId && device.mode === 'camera',
+    );
+    const online = active
+      ? controller.cameraOnline
+      : camera.online ?? record?.online ?? false;
+    return count + (online ? 1 : 0);
+  }, 0);
+  const allConnected =
+    pairedCameras.length > 0 && onlineCount === pairedCameras.length;
+  const updated = new Date(now).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
   const switchToCamera = () => {
     controller.disconnect();
@@ -49,24 +61,30 @@ export default function HomeScreen() {
     router.replace(settings.cameraDeviceId.trim() ? '/camera' : '/camera-pair');
   };
 
+  const switchToViewer = () => {
+    if (mode === 'viewer') return;
+    update({ mode: 'viewer' });
+    router.replace('/home');
+  };
+
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.bg }]} edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg }]}>
         <View style={styles.headerText}>
-          <Text style={[styles.eyebrow, { color: colors.primary }]}>FarView</Text>
+          <Image source={favicon} style={styles.logo} resizeMode="contain" />
           <Text style={[styles.title, { color: colors.text }]}>Home</Text>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Add Camera"
-          onPress={() => router.push('/add-camera')}
+          accessibilityLabel="Account"
+          onPress={() => router.push('/account' as never)}
           style={({ pressed }) => [
-            styles.addButton,
-            { backgroundColor: colors.primarySoft },
+            styles.headerAction,
+            { backgroundColor: colors.panelAlt },
             pressed && { opacity: 0.65 },
           ]}
         >
-          <Icon name="plus" size={18} color={colors.primary} />
+          <Icon name="person" size={20} color={colors.textMuted} />
         </Pressable>
       </View>
 
@@ -75,7 +93,125 @@ export default function HomeScreen() {
         contentContainerStyle={[styles.scroll, { paddingHorizontal: spacing.lg }]}
         showsVerticalScrollIndicator={false}
       >
-        <SectionHeader title="My Cameras" />
+        <View
+          style={[
+            styles.summaryCard,
+            { backgroundColor: colors.panel, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.summaryRow}>
+            <IconTile name="eye" tone="primary" size={44} />
+            <View style={styles.summaryText}>
+              <View style={styles.summaryTop}>
+                <View
+                  style={[
+                    styles.dot,
+                    {
+                      backgroundColor: allConnected ? colors.ok : colors.warn,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.summaryEyebrow,
+                    { color: allConnected ? colors.ok : colors.warn },
+                  ]}
+                >
+                  Monitoring active
+                </Text>
+              </View>
+              <Text style={[styles.summaryTitle, { color: colors.text }]}>
+                {onlineCount} Cameras Online
+              </Text>
+              <Text style={[styles.summaryBody, { color: colors.textMuted }]} numberOfLines={1}>
+                {allConnected
+                  ? `All feeds connected · Updated ${updated}`
+                  : `${onlineCount} of ${pairedCameras.length} online · Updated ${updated}`}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Refresh cameras"
+              onPress={refreshDevices}
+              style={({ pressed }) => [
+                styles.summaryAction,
+                { backgroundColor: colors.panelAlt, borderColor: colors.border },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Icon name="refresh" size={18} color={colors.primary} />
+            </Pressable>
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.segmented,
+            { backgroundColor: colors.panelAlt, borderColor: colors.border },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: mode === 'viewer' }}
+            onPress={switchToViewer}
+            style={({ pressed }) => [
+              styles.segment,
+              mode === 'viewer' && {
+                backgroundColor: colors.primary,
+                borderColor: colors.primary,
+              },
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            <Text
+              style={[
+                styles.segmentLabel,
+                { color: mode === 'viewer' ? colors.onPrimary : colors.textMuted },
+              ]}
+            >
+              Viewer
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Use this phone as a camera"
+            accessibilityState={{ selected: mode === 'camera' }}
+            onPress={switchToCamera}
+            style={({ pressed }) => [
+              styles.segment,
+              mode === 'camera' && {
+                backgroundColor: colors.primary,
+                borderColor: colors.primary,
+              },
+              pressed && { opacity: 0.8 },
+            ]}
+          >
+            <Text
+              style={[
+                styles.segmentLabel,
+                { color: mode === 'camera' ? colors.onPrimary : colors.textMuted },
+              ]}
+            >
+              Camera
+            </Text>
+          </Pressable>
+        </View>
+
+        <SectionHeader
+          title="Live Cameras"
+          action={
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/cameras')}
+              style={({ pressed }) => [styles.sectionAction, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={[styles.sectionActionText, { color: colors.primary }]}>
+                All Cameras
+              </Text>
+              <Icon name="arrowRight" size={14} color={colors.primary} />
+            </Pressable>
+          }
+        />
 
         {pairedCameras.length > 0 ? (
           <View style={styles.cameraList}>
@@ -139,12 +275,7 @@ export default function HomeScreen() {
                     pressed && { opacity: 0.82 },
                   ]}
                 >
-                  <View
-                    style={[
-                      styles.preview,
-                      { backgroundColor: colors.videoBg },
-                    ]}
-                  >
+                  <View style={[styles.preview, { backgroundColor: colors.videoBg }]}>
                     {active && controller.remoteStream ? (
                       <RTCView
                         streamURL={controller.remoteStream.toURL()}
@@ -154,17 +285,7 @@ export default function HomeScreen() {
                         pointerEvents="none"
                       />
                     ) : (
-                      <View style={styles.previewPlaceholder}>
-                        <Icon name="camera" size={28} color={colors.textMuted} />
-                        <Text
-                          style={[
-                            styles.previewHint,
-                            { color: colors.textMuted },
-                          ]}
-                        >
-                          Preview unavailable
-                        </Text>
-                      </View>
+                      <Image source={favicon} style={styles.previewPlaceholder} resizeMode="cover" />
                     )}
                     {live ? (
                       <View style={styles.previewBadge}>
@@ -181,23 +302,20 @@ export default function HomeScreen() {
                       >
                         {camera.name || camera.cameraId}
                       </Text>
-                      <View style={styles.cameraMetaRow}>
-                        <StatusPill
-                          label={status.label}
-                          tone={status.tone}
-                          icon={status.icon}
-                          pulse={status.pulse}
-                        />
-                        {lastSeen ? (
-                          <Text
-                            style={[styles.lastSeen, { color: colors.textFaint }]}
-                            numberOfLines={1}
-                          >
-                            {lastSeen}
-                          </Text>
-                        ) : null}
-                      </View>
+                      <Text
+                        style={[styles.cameraSubtitle, { color: colors.textFaint }]}
+                        numberOfLines={1}
+                      >
+                        {camera.cameraId}
+                        {lastSeen ? ` · ${lastSeen}` : ''}
+                      </Text>
                     </View>
+                    <StatusPill
+                      label={status.label}
+                      tone={status.tone}
+                      icon={status.icon}
+                      pulse={status.pulse}
+                    />
                     <Icon name="arrowRight" size={16} color={colors.textFaint} />
                   </View>
                 </Pressable>
@@ -217,101 +335,8 @@ export default function HomeScreen() {
             }
           />
         )}
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Use this phone as a camera"
-          onPress={switchToCamera}
-          style={({ pressed }) => [
-            styles.useAsCamera,
-            { backgroundColor: colors.panel, borderColor: colors.border },
-            pressed && { opacity: 0.78 },
-          ]}
-        >
-          <View style={[styles.useCameraIcon, { backgroundColor: colors.primarySoft }]}>
-            <Icon name="camera" size={22} color={colors.primary} />
-          </View>
-          <View style={styles.useCameraText}>
-            <Text style={[styles.useCameraTitle, { color: colors.text }]}>
-              Use this phone as a camera
-            </Text>
-            <Text style={[styles.useCameraBody, { color: colors.textFaint }]}>
-              Turn this device into a live camera.
-            </Text>
-          </View>
-          <Icon name="arrowRight" size={16} color={colors.textFaint} />
-        </Pressable>
-
-        <SectionHeader
-          title="Recent Activity"
-          action={
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push('/events')}
-              style={({ pressed }) => [pressed && { opacity: 0.6 }]}
-            >
-              <Text style={[styles.seeAll, { color: colors.primary }]}>See all</Text>
-            </Pressable>
-          }
-        />
-
-        {recent.length === 0 ? (
-          <Card style={styles.emptyActivity}>
-            <Icon name="activity" size={16} color={colors.textFaint} />
-            <Text style={[styles.emptyActivityText, { color: colors.textFaint }]}>
-              No activity yet.
-            </Text>
-          </Card>
-        ) : (
-          <View style={styles.activityList}>
-            {recent.map((event) => (
-              <EventRow
-                key={event.id}
-                event={event}
-                cameraName={cameraName(event.cameraId)}
-              />
-            ))}
-          </View>
-        )}
       </ScrollView>
     </SafeAreaView>
-  );
-}
-
-const EVENT_META: Record<
-  SecurityEvent['kind'],
-  {
-    icon: 'check' | 'power' | 'eye' | 'close' | 'alert' | 'wifiOff';
-    tone: StatusTone;
-    label: string;
-  }
-> = {
-  'camera-online': { icon: 'check', tone: 'ok', label: 'Camera online' },
-  'camera-offline': { icon: 'power', tone: 'neutral', label: 'Camera offline' },
-  'stream-live': { icon: 'eye', tone: 'live', label: 'Live view started' },
-  'stream-stopped': { icon: 'close', tone: 'neutral', label: 'Live view ended' },
-  'session-failed': { icon: 'alert', tone: 'bad', label: 'Live view failed' },
-  'signaling-error': { icon: 'wifiOff', tone: 'bad', label: 'Connection error' },
-};
-
-function EventRow({
-  event,
-  cameraName,
-}: {
-  event: SecurityEvent;
-  cameraName: string;
-}) {
-  const meta = EVENT_META[event.kind];
-  const time = new Date(event.at);
-  const clock = `${String(time.getHours()).padStart(2, '0')}:${String(
-    time.getMinutes(),
-  ).padStart(2, '0')}`;
-  return (
-    <ListRow
-      icon={meta.icon}
-      title={meta.label}
-      subtitle={`${clock} · ${cameraName}`}
-    />
   );
 }
 
@@ -328,127 +353,150 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
-    gap: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
+  logo: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
   },
   title: {
     fontSize: 24,
     fontWeight: '800',
     letterSpacing: -0.4,
   },
-  addButton: {
-    width: 40,
-    height: 40,
+  headerAction: {
+    width: 38,
+    height: 38,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   scroll: {
     flex: 1,
-    gap: spacing.md,
+    gap: spacing.lg,
     paddingBottom: spacing.xxl,
+  },
+  summaryCard: {
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  summaryText: {
+    flex: 1,
+    gap: 3,
+  },
+  summaryTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs + 2,
+  },
+  dot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  summaryEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
+  summaryTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  summaryBody: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  summaryAction: {
+    width: 38,
+    height: 38,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  segmented: {
+    flexDirection: 'row',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    padding: 4,
+    gap: 4,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  segmentLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  sectionAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  sectionActionText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   cameraList: {
     gap: spacing.md,
   },
   cameraCard: {
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    overflow: 'hidden',
-  },
-  preview: {
-    width: '100%',
-    aspectRatio: 16 / 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  previewPlaceholder: {
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  previewHint: {
-    fontSize: 10,
-    fontWeight: '600',
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-  previewBadge: {
-    position: 'absolute',
-    top: spacing.sm,
-    left: spacing.sm,
-  },
-  cameraInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    borderWidth: 1,
+    borderRadius: radius.lg,
     padding: spacing.md,
+  },
+  preview: {
+    width: 76,
+    height: 56,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+  },
+  previewPlaceholder: {
+    width: '100%',
+    height: '100%',
+  },
+  previewBadge: {
+    position: 'absolute',
+    top: spacing.xs,
+    left: spacing.xs,
+  },
+  cameraInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
   },
   cameraText: {
     flex: 1,
-    gap: 6,
+    gap: 2,
   },
   cameraName: {
     fontSize: 16,
     fontWeight: '700',
   },
-  cameraMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  lastSeen: {
+  cameraSubtitle: {
     fontSize: 11,
-  },
-  useAsCamera: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    marginTop: spacing.xs,
-  },
-  useCameraIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  useCameraText: {
-    flex: 1,
-    gap: 2,
-  },
-  useCameraTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  useCameraBody: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  seeAll: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  emptyActivity: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.md,
-  },
-  emptyActivityText: {
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  activityList: {
-    gap: spacing.sm,
+    lineHeight: 15,
   },
 });

@@ -7,6 +7,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   Share,
@@ -25,7 +26,7 @@ import { Icon } from '../src/components/Icon';
 import { StatusPill, type StatusTone } from '../src/components/StatusPill';
 import { useBattery } from '../src/hooks/useBattery';
 import { useCameraController } from '../src/hooks/useCameraController';
-import { loadCameraCredentials } from '../src/pairing/device';
+import { loadCameraCredentials, clearCameraCredentials } from '../src/pairing/device';
 import { useRtcStats } from '../src/hooks/useRtcStats';
 import { useSettings } from '../src/settings';
 import { forcedDarkTheme, spacing, radius } from '../src/theme';
@@ -49,7 +50,7 @@ import { sessionState, signalingState } from '../src/utils/uiState';
  */
 export default function CameraScreen() {
   const router = useRouter();
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const [credentials, setCredentials] = useState<
     Awaited<ReturnType<typeof loadCameraCredentials>> | null
   >(null);
@@ -169,6 +170,26 @@ export default function CameraScreen() {
     void Share.share({
       message: `FarView camera diagnostics\n\n${text}`,
     });
+  };
+
+  const forgetCamera = () => {
+    Alert.alert(
+      'Forget this camera?',
+      'This removes the camera registration from this phone and stops streaming. The camera can be paired again later.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Forget',
+          style: 'destructive',
+          onPress: () => {
+            controller.stopCamera();
+            clearCameraCredentials();
+            update({ cameraId: '', cameraDeviceId: '' });
+            router.replace('/camera-pair');
+          },
+        },
+      ],
+    );
   };
 
   const sections: DebugSection[] = [
@@ -415,6 +436,11 @@ export default function CameraScreen() {
                 Pairing QR code / Pairing code: opens a QR code and a 6-digit
                 code on this phone for a new viewer.
               </Text>
+              <Button
+                title="Forget camera"
+                variant="secondary"
+                onPress={forgetCamera}
+              />
 
               <View style={styles.screenSaverRow}>
                 <View style={styles.screenSaverText}>
