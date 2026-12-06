@@ -588,7 +588,7 @@ The full matrix and pass criteria are in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md
 
 ### Foreground/screen-off behavior
 
-`expo-keep-awake` prevents the screen from sleeping only while an active camera stream is present, allowing the phone to sleep normally when no viewer is connected. Android may stop media when the app is backgrounded or the screen turns off. A foreground service is not implemented; test this behavior on the target devices.
+`expo-keep-awake` keeps the screen on for as long as Camera Mode is running, including when no viewer is connected, so the phone does not sleep and drop its signaling connection in standby. The lock is released when the camera service is stopped or the camera screen is closed, allowing the device to sleep normally. If the user turns the screen off manually or backgrounds the app, Android may still stop media because a foreground service is not implemented; test this behavior on the target devices.
 
 ---
 
@@ -664,7 +664,7 @@ FarView uses Supabase accounts plus device-scoped camera credentials:
 - One home per account and no family sharing UI.
 - One viewer at a time per camera.
 - No recording, push notifications, cloud events or AI detection.
-- No foreground service; background/screen-off behavior requires device testing.
+- No foreground service; manually turning the screen off or backgrounding the app can still interrupt media and requires device testing.
 - Device-level encoder behavior, thermal throttling and battery drain vary by handset.
 - Physical two-phone Wi-Fi/4G validation has not been completed.
 

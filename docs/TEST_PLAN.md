@@ -388,7 +388,8 @@ Also record:
 
 **Expected**
 
-- Screen-off may interrupt media because no foreground service is implemented.
+- While Camera Mode is running, the screen stays on and standby/screen-timeout does not make the camera go offline.
+- If the screen is turned off manually or the app is backgrounded, media may still be interrupted because no foreground service is implemented.
 - Behavior is recorded per device and does not crash.
 - Foreground service is added only if uninterrupted background streaming is required.
 

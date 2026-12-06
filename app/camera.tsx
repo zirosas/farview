@@ -97,18 +97,32 @@ export default function CameraScreen() {
   const [screenSaver, setScreenSaver] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
 
+  // Keep the screen on while this phone is acting as a camera, not only while
+  // a viewer is actively streaming. If the screen is allowed to sleep, Android
+  // backgrounds the app, the signaling socket drops, and the camera disappears
+  // as offline. The lock is released as soon as the camera service is stopped
+  // or this screen unmounts.
   useEffect(() => {
-    if (!controller.localStream) return;
-    const tag = 'farview-camera-stream';
-    activateKeepAwakeAsync(tag).catch(() => {
-      // Screen sleep prevention is best-effort.
-    });
+    if (!controller.running) return;
+    const tag = 'farview-camera';
+    let cancelled = false;
+    activateKeepAwakeAsync(tag)
+      .then(() => {
+        // The screen may have closed before activation resolved; release it.
+        if (cancelled) {
+          deactivateKeepAwake(tag).catch(() => {});
+        }
+      })
+      .catch(() => {
+        // Screen sleep prevention is best-effort.
+      });
     return () => {
+      cancelled = true;
       deactivateKeepAwake(tag).catch(() => {
         // Ignore cleanup failures.
       });
     };
-  }, [controller.localStream]);
+  }, [controller.running]);
 
   useEffect(() => {
     ScreenOrientation.lockAsync(
