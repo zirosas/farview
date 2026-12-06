@@ -54,7 +54,7 @@ export default function WelcomeScreen() {
     {
       icon: 'eyeOff',
       title: 'Private by design',
-      body: 'Direct, encrypted video. Recordings never leave your devices.',
+      body: 'Direct, encrypted video. FarView does not record your feed.',
     },
   ];
 

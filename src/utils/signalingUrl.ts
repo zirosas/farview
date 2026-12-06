@@ -4,9 +4,30 @@
  * Accepted inputs:
  *   farview.example.workers.dev
  *   https://farview.example.workers.dev
- *   http://192.168.1.10:8787
+ *   http://192.168.1.10:8787   (development builds only)
  *   wss://farview.example.workers.dev/ws
  */
+import { IS_PRODUCTION } from '../config';
+
+function splitScheme(value: string): {
+  scheme: string;
+  rest: string;
+} | null {
+  const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(value);
+  return match ? { scheme: match[1]!.toLowerCase(), rest: match[2]! } : null;
+}
+
+function assertSecureInProduction(scheme: string): void {
+  if (
+    IS_PRODUCTION &&
+    (scheme === 'http' || scheme === 'ws')
+  ) {
+    throw new Error(
+      'Cleartext signaling is not allowed in production builds. Use https:// or wss://.',
+    );
+  }
+}
+
 export function buildWebSocketUrl(
   base: string,
   cameraId: string,
@@ -21,11 +42,17 @@ export function buildWebSocketUrl(
     value = `https://${value}`;
   }
 
-  if (value.startsWith('https://')) {
-    value = `wss://${value.slice('https://'.length)}`;
-  } else if (value.startsWith('http://')) {
-    value = `ws://${value.slice('http://'.length)}`;
-  } else if (!value.startsWith('wss://') && !value.startsWith('ws://')) {
+  const parsed = splitScheme(value);
+  if (!parsed) {
+    throw new Error('Signaling URL must use http(s) or ws(s)');
+  }
+  assertSecureInProduction(parsed.scheme);
+
+  if (parsed.scheme === 'https') {
+    value = `wss://${parsed.rest}`;
+  } else if (parsed.scheme === 'http') {
+    value = `ws://${parsed.rest}`;
+  } else if (parsed.scheme !== 'wss' && parsed.scheme !== 'ws') {
     throw new Error('Signaling URL must use http(s) or ws(s)');
   }
 
@@ -59,14 +86,13 @@ export function buildHttpUrl(base: string, path: string): string {
     value = `https://${value}`;
   }
 
-  if (value.startsWith('https://')) {
-    value = `https://${value.slice('https://'.length)}`;
-  } else if (value.startsWith('http://')) {
-    value = `http://${value.slice('http://'.length)}`;
-  } else {
+  const parsed = splitScheme(value);
+  if (!parsed || (parsed.scheme !== 'http' && parsed.scheme !== 'https')) {
     throw new Error('Signaling URL must use http(s)');
   }
+  assertSecureInProduction(parsed.scheme);
 
+  value = `${parsed.scheme}://${parsed.rest}`;
   value = displaySignalingUrl(value);
   return `${value}${path.startsWith('/') ? path : `/${path}`}`;
 }

@@ -12,6 +12,7 @@ import {
   supabaseConfigured,
   type AuthContext,
 } from './supabase';
+import { handleTurnRoute } from './turn';
 
 export { Room } from './room';
 export { PairingRegistry } from './pairing';
@@ -32,6 +33,7 @@ export { PairingRegistry } from './pairing';
  *   PATCH  /devices/:id                - rename
  *   DELETE /devices/:id                - remove + revoke
  *   DELETE /account                    - delete the signed-in account
+ *   GET    /turn-credentials           - short-lived TURN credentials (auth)
  *   GET    /room-status?cameraId=      - live presence
  *   GET    /ws?cameraId=               - WebSocket, forwarded to the Room DO
  *
@@ -77,6 +79,10 @@ export default {
           headers: { 'content-type': 'text/plain; charset=utf-8' },
         },
       );
+    }
+
+    if (url.pathname === '/turn-credentials') {
+      return withCors(await handleTurnRoute(request, env));
     }
 
     const pairingRoute = await handlePairingRoute(

@@ -1,14 +1,16 @@
 import { permissions, type MediaStream, type RTCPeerConnection } from 'react-native-webrtc';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { AppSettings } from '../settings';
 import {
   SignalingClient,
   type SignalingStatus,
 } from '../signaling/client';
+import { TIMING } from '../config';
 import type { SessionPhase } from '../types';
 import { createClientId } from '../utils/id';
 import { buildIceConfig, describeIceConfig } from '../webrtc/ice';
+import { resolveIceConfig } from '../webrtc/turn';
 import { CameraSession } from '../webrtc/cameraSession';
 import { useLogger } from './useLogger';
 
@@ -46,16 +48,38 @@ export function useCameraController(
   const authRef = useRef(auth);
   authRef.current = auth;
 
-  const iceConfig = useMemo(
-    () => buildIceConfig(settings),
-    [
-      settings.stunUrls,
-      settings.turnUrl,
-      settings.turnUsername,
-      settings.turnCredential,
-      settings.forceRelay,
-    ],
-  );
+  const [iceConfig, setIceConfig] = useState(() => buildIceConfig(settings));
+  const iceRef = useRef(iceConfig);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const refresh = async () => {
+      const { ice, warning } = await resolveIceConfig(
+        settings,
+        () => authRef.current?.getToken() ?? Promise.resolve(null),
+      );
+      if (cancelled) return;
+      iceRef.current = ice;
+      setIceConfig(ice);
+      if (warning) log('warn', warning);
+    };
+
+    void refresh();
+    const timer = setInterval(refresh, TIMING.turnRefreshMs);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    settings.stunUrls,
+    settings.turnUrl,
+    settings.turnUsername,
+    settings.turnCredential,
+    settings.forceRelay,
+    settings.signalingUrl,
+    log,
+  ]);
 
   const stopSession = useCallback((reason: string) => {
     const session = sessionRef.current;
@@ -80,7 +104,7 @@ export function useCameraController(
       sessionRef.current = null;
 
       const session = new CameraSession(nextViewerId, {
-        ice: iceConfig,
+        ice: iceRef.current,
         sendSignal: (data) => {
           const client = clientRef.current;
           if (!client) {
@@ -108,7 +132,7 @@ export function useCameraController(
       setConnectionTimeMs(null);
       void session.start();
     },
-    [iceConfig, log],
+    [log],
   );
 
   useEffect(() => {

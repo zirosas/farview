@@ -1,0 +1,44 @@
+name: Publish FarView pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'scripts/build-site.mjs'
+      - '.github/workflows/pages.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate public config
+        env:
+          FARVIEW_SUPABASE_URL: ${{ vars.FARVIEW_SUPABASE_URL }}
+          FARVIEW_SUPABASE_ANON_KEY: ${{ vars.FARVIEW_SUPABASE_ANON_KEY }}
+          FARVIEW_SIGNALING_URL: ${{ vars.FARVIEW_SIGNALING_URL }}
+          FARVIEW_SUPPORT_EMAIL: ${{ vars.FARVIEW_SUPPORT_EMAIL }}
+        run: node scripts/build-site.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

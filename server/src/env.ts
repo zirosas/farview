@@ -17,6 +17,12 @@ export interface Env {
   HEARTBEAT_TIMEOUT_MS?: string;
   /** Maximum viewer session lifetime in ms. 0 disables. Default 1800000. */
   SESSION_MAX_MS?: string;
+  /** Comma-separated TURN URLs handed to authenticated clients. */
+  TURN_URLS?: string;
+  /** coturn `static-auth-secret` used to sign short-lived credentials. */
+  TURN_SHARED_SECRET?: string;
+  /** TURN credential lifetime in seconds. Default 600, clamped 60–3600. */
+  TURN_TTL_SECONDS?: string;
 }
 
 export function parseDuration(

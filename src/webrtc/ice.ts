@@ -11,31 +11,46 @@ export interface IceConfig {
   iceTransportPolicy: 'all' | 'relay';
 }
 
-function splitUrls(value: string): string[] {
+export function splitUrls(value: string): string[] {
   return value
     .split(',')
     .map((url) => url.trim())
     .filter((url) => url.length > 0);
 }
 
-export function buildIceConfig(settings: AppSettings): IceConfig {
+/**
+ * Build the ICE configuration.
+ *
+ * `turn` overrides the settings:
+ * - a TURN server object adds those short-lived credentials,
+ * - `null` means no TURN (used when production refuses embedded credentials),
+ * - `undefined` keeps the legacy static `settings.turn*` behaviour (dev only).
+ */
+export function buildIceConfig(
+  settings: AppSettings,
+  turn?: IceServer | null,
+): IceConfig {
   const iceServers: IceServer[] = [];
 
   for (const url of splitUrls(settings.stunUrls)) {
     iceServers.push({ urls: url });
   }
 
-  const turnUrls = splitUrls(settings.turnUrl);
-  if (turnUrls.length > 0) {
-    iceServers.push({
-      urls: turnUrls,
-      ...(settings.turnUsername
-        ? { username: settings.turnUsername }
-        : {}),
-      ...(settings.turnCredential
-        ? { credential: settings.turnCredential }
-        : {}),
-    });
+  if (turn === undefined) {
+    const turnUrls = splitUrls(settings.turnUrl);
+    if (turnUrls.length > 0) {
+      iceServers.push({
+        urls: turnUrls,
+        ...(settings.turnUsername
+          ? { username: settings.turnUsername }
+          : {}),
+        ...(settings.turnCredential
+          ? { credential: settings.turnCredential }
+          : {}),
+      });
+    }
+  } else if (turn) {
+    iceServers.push(turn);
   }
 
   return {

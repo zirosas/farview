@@ -10,7 +10,14 @@
     // Close a socket that has not sent anything for this long.
     "HEARTBEAT_TIMEOUT_MS": "30000",
     // Maximum lifetime of a viewer session (0 disables the limit).
-    "SESSION_MAX_MS": "1800000"
+    "SESSION_MAX_MS": "1800000",
+    // Short-lived TURN credentials handed to authenticated clients. Keep the
+    // shared secret out of this file (`wrangler secret put TURN_SHARED_SECRET`).
+    // TURN_URLS: comma-separated turn:/turns: URLs.
+    // TURN_TTL_SECONDS: credential lifetime, default 600 (clamped 60–3600).
+    //   TURN_URLS
+    //   TURN_SHARED_SECRET
+    //   TURN_TTL_SECONDS
     // Secrets (wrangler secret put):
     //   SUPABASE_URL
     //   SUPABASE_SERVICE_ROLE_KEY

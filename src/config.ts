@@ -1,4 +1,25 @@
-export const APP_VERSION = '0.1.0';
+import Constants from 'expo-constants';
+
+/** Version shown in the UI. Source of truth: app.json → expo.version. */
+export const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
+
+/**
+ * Runtime environment. Release bundles default to `production`; development
+ * builds default to `development`. Set `EXPO_PUBLIC_APP_ENV` to override.
+ *
+ * Production mode bakes the service URL into the app, rejects cleartext
+ * signaling URLs, hides developer connection/TURN credential editing, and never
+ * uses TURN credentials embedded with `EXPO_PUBLIC_*`.
+ */
+export const APP_ENV: 'development' | 'production' =
+  process.env.EXPO_PUBLIC_APP_ENV?.trim() === 'development' ||
+  process.env.EXPO_PUBLIC_APP_ENV?.trim() === 'production'
+    ? (process.env.EXPO_PUBLIC_APP_ENV!.trim() as 'development' | 'production')
+    : typeof __DEV__ !== 'undefined' && __DEV__
+      ? 'development'
+      : 'production';
+
+export const IS_PRODUCTION = APP_ENV === 'production';
 
 /** Default video profile. */
 export const VIDEO = {
@@ -21,6 +42,8 @@ export const TIMING = {
   iceDisconnectGraceMs: 8_000,
   /** Delay before re-acquiring the camera after a failed session. */
   sessionRestartDelayMs: 1_200,
+  /** Refresh TURN credentials well before they expire. */
+  turnRefreshMs: 4 * 60_000,
 } as const;
 
 export const DEFAULT_STUN_URLS =
@@ -43,14 +66,43 @@ export const SUPABASE_CONFIGURED = Boolean(
 export const DEFAULT_STUN_FROM_ENV =
   process.env.EXPO_PUBLIC_STUN_URLS?.trim() || DEFAULT_STUN_URLS;
 
-export const DEFAULT_TURN_URL =
-  process.env.EXPO_PUBLIC_TURN_URL?.trim() ?? '';
+export const DEFAULT_TURN_URL = IS_PRODUCTION
+  ? ''
+  : process.env.EXPO_PUBLIC_TURN_URL?.trim() ?? '';
 
-export const DEFAULT_TURN_USERNAME =
-  process.env.EXPO_PUBLIC_TURN_USERNAME?.trim() ?? '';
+export const DEFAULT_TURN_USERNAME = IS_PRODUCTION
+  ? ''
+  : process.env.EXPO_PUBLIC_TURN_USERNAME?.trim() ?? '';
 
-export const DEFAULT_TURN_CREDENTIAL =
-  process.env.EXPO_PUBLIC_TURN_CREDENTIAL?.trim() ?? '';
+export const DEFAULT_TURN_CREDENTIAL = IS_PRODUCTION
+  ? ''
+  : process.env.EXPO_PUBLIC_TURN_CREDENTIAL?.trim() ?? '';
 
 export const DEFAULT_FORCE_RELAY =
-  process.env.EXPO_PUBLIC_FORCE_RELAY === 'true';
+  !IS_PRODUCTION && process.env.EXPO_PUBLIC_FORCE_RELAY === 'true';
+
+/**
+ * Static TURN credentials are a development convenience only. Production uses
+ * the Worker's short-lived credential endpoint unless this is explicitly
+ * enabled (for example, a controlled enterprise deployment).
+ */
+export const ALLOW_STATIC_TURN =
+  !IS_PRODUCTION || process.env.EXPO_PUBLIC_ALLOW_STATIC_TURN === 'true';
+
+/** Worker endpoint that issues short-lived TURN credentials. */
+export const TURN_CREDENTIALS_PATH = '/turn-credentials';
+
+/**
+ * Public URLs shown in Settings. Point these at the deployed `site/` pages
+ * before publishing to Google Play.
+ */
+export const PRIVACY_POLICY_URL =
+  process.env.EXPO_PUBLIC_PRIVACY_URL?.trim() ||
+  'https://zirosas.github.io/farview/privacy.html';
+
+export const ACCOUNT_DELETION_URL =
+  process.env.EXPO_PUBLIC_DELETE_ACCOUNT_URL?.trim() ||
+  'https://zirosas.github.io/farview/delete-account.html';
+
+export const SUPPORT_EMAIL =
+  process.env.EXPO_PUBLIC_SUPPORT_EMAIL?.trim() || 'support@farview.app';

@@ -9,12 +9,14 @@ import React, {
 } from 'react';
 
 import {
+  ALLOW_STATIC_TURN,
   DEFAULT_FORCE_RELAY,
   DEFAULT_SIGNALING_URL,
   DEFAULT_STUN_FROM_ENV,
   DEFAULT_TURN_CREDENTIAL,
   DEFAULT_TURN_URL,
   DEFAULT_TURN_USERNAME,
+  IS_PRODUCTION,
 } from './config';
 import { loadDeviceIdentity } from './pairing/device';
 
@@ -71,16 +73,24 @@ function asString(value: unknown, fallback: string): string {
 function sanitize(value: unknown): AppSettings {
   if (typeof value !== 'object' || value === null) return DEFAULT_SETTINGS;
   const raw = value as Record<string, unknown>;
+  const staticTurn = ALLOW_STATIC_TURN;
   return {
-    signalingUrl: asString(raw.signalingUrl, DEFAULT_SETTINGS.signalingUrl),
+    // Production always talks to the baked-in service endpoint; a stale value
+    // from an earlier development install must never override it.
+    signalingUrl: IS_PRODUCTION
+      ? DEFAULT_SETTINGS.signalingUrl
+      : asString(raw.signalingUrl, DEFAULT_SETTINGS.signalingUrl),
     cameraId: asString(raw.cameraId, DEFAULT_SETTINGS.cameraId),
     stunUrls: asString(raw.stunUrls, DEFAULT_SETTINGS.stunUrls),
-    turnUrl: asString(raw.turnUrl, DEFAULT_SETTINGS.turnUrl),
-    turnUsername: asString(raw.turnUsername, DEFAULT_SETTINGS.turnUsername),
-    turnCredential: asString(
-      raw.turnCredential,
-      DEFAULT_SETTINGS.turnCredential,
-    ),
+    turnUrl: staticTurn
+      ? asString(raw.turnUrl, DEFAULT_SETTINGS.turnUrl)
+      : '',
+    turnUsername: staticTurn
+      ? asString(raw.turnUsername, DEFAULT_SETTINGS.turnUsername)
+      : '',
+    turnCredential: staticTurn
+      ? asString(raw.turnCredential, DEFAULT_SETTINGS.turnCredential)
+      : '',
     forceRelay:
       typeof raw.forceRelay === 'boolean'
         ? raw.forceRelay

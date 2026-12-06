@@ -6,8 +6,9 @@ Validate that FarView can provide on-demand live video between two Android phone
 
 - Camera phone on home Wi-Fi.
 - Viewer phone on 4G/5G.
-- WebRTC direct connection preferred, TURN fallback available.
+- WebRTC direct connection preferred, TURN fallback available through short-lived Worker-issued credentials.
 - Camera capture and transmission completely stopped when no viewer is present.
+- Account sign-up, device pairing and account deletion work against the production services.
 
 This plan covers Stages 1–3 in detail. Stage 4 background behavior is included as a device follow-up because a foreground service is not implemented.
 
@@ -27,8 +28,10 @@ Record the following for every device run:
 | Network type | Home Wi-Fi | 4G/5G |
 | Carrier / Wi-Fi AP | | |
 | App build / commit | | |
+| Build type (debug/release) | | |
 | Worker URL | | |
-| TURN provider | | |
+| TURN provider / URL | | |
+| TURN credential source (Worker or dev-only static) | | |
 
 Also record:
 
@@ -42,32 +45,35 @@ Also record:
 
 ## 3. Preconditions
 
-1. App TypeScript check passes.
-2. Server TypeScript check and integration tests pass.
-3. Signaling server is reachable from both phones.
-4. Both phones use the same Camera ID and auth token.
-5. TURN credentials are valid if remote/cellular testing is in scope.
+1. App TypeScript check passes (`npm run typecheck`).
+2. Server TypeScript check and integration tests pass (`npm --prefix server run typecheck`, `npm run server:test`).
+3. Signaling server is reachable from both phones over HTTPS/WSS.
+4. The viewer has a confirmed account; the camera has been paired and approved by that account.
+5. Worker `TURN_URLS` and `TURN_SHARED_SECRET` are configured and a `/turn-credentials` request succeeds for a signed-in test user.
 6. Camera permission has been granted.
 7. Camera phone is plugged in or has sufficient battery for the test.
 8. Battery optimisation is disabled on the camera phone for consistent device testing.
+9. For release verification, the AAB is installed from Play internal testing (or a locally signed release APK) and does not load JavaScript from Metro.
 
 ---
 
 ## 4. Test cases
 
-### T01 — Authentication and room validation
+### T01 — Account, pairing and room validation
 
 **Steps**
 
-1. Set an incorrect token on the viewer and select Connect.
-2. Repeat with an invalid Camera ID.
-3. Restore the correct values and connect.
+1. Attempt to connect to a camera without being signed in.
+2. Sign in as an account that does not have the camera in its home and select Connect.
+3. Repeat with an invalid Camera ID.
+4. Sign in as the owning account, pair/approve the camera, and connect.
 
 **Expected**
 
-- Invalid token and unknown camera are rejected.
-- The viewer does not enter a streaming state.
-- Correct values produce `hello-ok` and an online/offline camera indication.
+- Unauthenticated requests are rejected (HTTP 401 / socket close).
+- A signed-in non-member cannot join the room.
+- Unknown camera IDs do not enter a streaming state.
+- The owning account produces `hello-ok` and an online/offline camera indication.
 
 **Evidence:** Diagnostics logs and server response/close reason.
 
@@ -157,8 +163,9 @@ Also record:
 
 1. Enable Force relay in app settings.
 2. Reconnect both sessions.
-3. Stream for 5 minutes.
-4. Check the selected candidate pair.
+3. Confirm the app requested short-lived credentials from `POST /turn-credentials`.
+4. Stream for 5 minutes.
+5. Check the selected candidate pair.
 
 **Expected**
 
@@ -166,6 +173,7 @@ Also record:
 - Diagnostics reports relay.
 - Video streams successfully through TURN.
 - No direct candidate is selected.
+- The TURN username includes an expiry timestamp and the credential is not a value from `.env`.
 
 **Evidence:** ICE path and logs from both phones.
 
@@ -364,16 +372,16 @@ Also record:
 
 **Steps**
 
-1. Remove TURN configuration.
+1. Unset `TURN_URLS` / `TURN_SHARED_SECRET` on a staging Worker (or block TURN ports).
 2. Test from a network where direct WebRTC is blocked.
-3. Add TURN and repeat.
+3. Restore TURN and repeat.
 
 **Expected**
 
-- Without TURN, connection fails/retries rather than falsely reporting Live.
+- Without TURN, connection fails/retries rather than falsely reporting Live, and Diagnostics shows a TURN-unavailable warning.
 - With valid TURN, connection succeeds and reports relay.
 
-**Evidence:** ICE logs and path classification.
+**Evidence:** ICE logs, path classification and the revealed TURN warning.
 
 ---
 
@@ -416,6 +424,66 @@ Also record:
 
 ---
 
+### T20 — Short-lived TURN credential expiry and refresh
+
+**Steps**
+
+1. Set `TURN_TTL_SECONDS=60` on a staging Worker.
+2. Connect a viewer with Force relay and keep it connected past 60 seconds.
+3. Disconnect and reconnect after the credentials have expired.
+4. Restore `TURN_TTL_SECONDS` afterward.
+
+**Expected**
+
+- An unauthenticated `GET /turn-credentials` returns 401.
+- An authenticated request returns `iceServers`, a `<expiry>:<id>` username and an `expiresAt` in the near future.
+- Streaming still succeeds on reconnect with freshly issued credentials.
+- Rate limiting returns 429 after the configured number of requests in the window.
+
+**Evidence:** Worker logs, response bodies with credentials redacted, and Diagnostics.
+
+---
+
+### T21 — Account deletion (in-app and web)
+
+**Steps**
+
+1. Create a test account, pair a camera and start a live stream.
+2. Delete the account from Settings → Account while the stream is live.
+3. Repeat with a second test account using `site/delete-account.html` in a browser.
+4. Try to sign in again and try to reconnect the camera with its old credentials.
+
+**Expected**
+
+- The live stream closes.
+- Account, homes, devices, pairings and camera credentials are gone.
+- Sign-in fails and the old camera token cannot join.
+- The web page reports success and the app's in-app deletion shows the same result.
+
+**Evidence:** Before/after database rows (counts only), Worker logs, and UI screenshots.
+
+---
+
+### T22 — Release build install and update
+
+**Steps**
+
+1. Install the previous internal-testing build, create an account and pair a camera.
+2. Upload a new AAB with an incremented `versionCode` to internal testing.
+3. Update through Play and relaunch without Metro.
+4. Verify version name/code in Settings and confirm the account and pairing persist.
+
+**Expected**
+
+- The app launches with the bundled JavaScript (no development server).
+- The version shown in Settings matches `app.json`.
+- Account session and pairing survive the update.
+- The released build requests only the expected permissions and uses HTTPS/WSS.
+
+**Evidence:** Play Console version, Settings screenshot, `adb shell dumpsys package` / `aapt dump permissions`.
+
+---
+
 ## 5. Exit criteria
 
 FarView is considered functionally successful when:
@@ -423,6 +491,9 @@ FarView is considered functionally successful when:
 - T01–T03, T07–T09 and T14–T16 pass on physical devices.
 - T04 passes on the same Wi-Fi.
 - T05 and T06 pass with Wi-Fi camera and cellular viewer, including a verified TURN relay path.
+- T20 passes for credential expiry and refresh.
+- T21 passes for both in-app and web account deletion.
+- T22 passes for a Play-delivered release build and update.
 - Capture is proven off in Standby and after disconnect.
 - No unhandled crash or permanent stuck state occurs during a 30-minute session.
 
@@ -438,5 +509,8 @@ Stage 4 tests T18–T19 are measured and documented. A foreground service is a f
 | T02 | | | | |
 | T03 | | | | |
 | ... | | | | |
+| T20 | | | | |
+| T21 | | | | |
+| T22 | | | | |
 
 Use **Pass**, **Fail**, **Blocked**, or **Not run**. Attach exported Diagnostics logs for every failure.

@@ -9,7 +9,7 @@
 
 The app ships a unified FarView brand (logo, app icon, splash screen, design tokens), a Light/Dark design system built on the FarView colour palette, camera-first navigation (Home · Cameras · Activity · Settings), device pairing, a live camera view, a local activity timeline and a long-running dark Use as Camera mode.
 
-> **Security:** FarView uses one shared token for signaling. The token and any TURN credentials supplied through `EXPO_PUBLIC_*` are embedded in the app bundle. Treat a distributed APK as readable by its recipients. This setup is intended for a trusted, small-scale deployment; it does not provide user accounts or per-viewer access control.
+> **Security:** Every user has their own account; viewers authenticate with Supabase access tokens and cameras with per-device tokens. The Supabase anon key is public by design and access is enforced by row-level security. Production builds never contain a long-lived TURN password: the Worker issues short-lived coturn REST credentials after authentication. TURN is only a relay — media is DTLS-SRTP encrypted end to end between the phones.
 
 ---
 
@@ -73,6 +73,7 @@ Viewers authenticate with their Supabase access token (`Authorization: Bearer �
 | PATCH | /devices/:id | Rename a device |
 | DELETE | /devices/:id | Remove a device (revokes access immediately) |
 | DELETE | /account | Delete the signed-in account |
+| GET/POST | /turn-credentials | Short-lived TURN credentials (authenticated) |
 
 ### Signaling server
 
@@ -144,15 +145,23 @@ FarView/
 │   ├── src/
 │   │   ├── index.ts             # Worker routing
 │   │   ├── pairing.ts           # Device/pairing API (Supabase service role)
-│   │   ├── supabase.ts          # Supabase REST/RPC + JWT verification
+│   │   ├── supabase.ts           # Supabase REST/RPC + JWT verification
+│   │   ├── turn.ts               # Short-lived coturn credentials
 │   │   ├── room.ts              # Room Durable Object
 │   │   └── env.ts
 │   ├── test/signaling.test.ts
 │   ├── wrangler.jsonc
 │   └── package.json
+├── site/                        # Public privacy policy + account deletion pages
+├── plugins/                     # Expo config plugins (release signing/manifest)
 ├── app.json
 ├── .env.example
 └── docs/
+    ├── RELEASE_BUILD.md
+    ├── RELEASE_TASKS.md
+    ├── OPERATIONS.md
+    ├── STORE_LISTING.md
+    ├── TURN.md
     ├── TEST_PLAN.md
     ├── demo.jpeg                # Visual design reference
     └── farview.png              # Logo reference
@@ -267,15 +276,14 @@ cp .env.example .env
 Edit `.env`:
 
 ```dotenv
+# production (default for release builds) hides developer controls
+EXPO_PUBLIC_APP_ENV=production
+
 EXPO_PUBLIC_SIGNALING_URL=https://farview-signaling.<account>.workers.dev
 EXPO_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 
 EXPO_PUBLIC_STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
-
-EXPO_PUBLIC_TURN_URL=turn:turn.example.com:3478?transport=udp
-EXPO_PUBLIC_TURN_USERNAME=your-turn-user
-EXPO_PUBLIC_TURN_CREDENTIAL=your-turn-credential
 EXPO_PUBLIC_FORCE_RELAY=false
 ```
 
@@ -285,10 +293,21 @@ Notes:
   anon key is public by design; the service role key is not.
 - Sessions and camera device tokens live in the OS keychain (`expo-secure-store`).
   Non-secret settings live in AsyncStorage.
-- The signaling URL can also be changed in Viewer Settings → Connection.
-- For local Worker development from a phone on the same LAN, use `http://<computer-LAN-IP>:8787`.
-- The Android build permits cleartext HTTP for LAN development. Use HTTPS/WSS for a deployed Worker.
+- The signaling URL can also be changed in Viewer Settings → Connection in
+  development builds. Production builds always use the baked-in URL and hide
+  the developer controls.
+- For local Worker development from a phone on the same LAN, use `http://<computer-LAN-IP>:8787`
+  with `EXPO_PUBLIC_APP_ENV=development`.
+- Debug builds permit cleartext HTTP for LAN development. Release builds set
+  `android:usesCleartextTraffic="false"` and reject `http://` / `ws://`.
 - Restart the Expo bundler after changing `.env`.
+- `.env.example` leaves `EXPO_PUBLIC_APP_ENV` unset: release bundles default to
+  production hardening while Metro/dev builds default to development. Set it
+  explicitly only when you need to force a mode.
+- TURN credentials are requested from the Worker at session time; see
+  [`docs/TURN.md`](docs/TURN.md). Development builds may use static
+  `EXPO_PUBLIC_TURN_*` values as a fallback, but `npm run release:check` fails
+  if any are present in a release environment.
 
 TypeScript and project health checks:
 
@@ -432,11 +451,34 @@ In `server/wrangler.jsonc`:
 
 ## 9. Configure STUN/TURN
 
-The defaults use Google's public STUN servers. TURN credentials are provider-specific.
+The defaults use Google's public STUN servers. Production uses short-lived TURN
+credentials issued by the Worker after authentication, so the app bundle never
+contains a reusable TURN password.
 
-### App configuration
+### Worker configuration
 
-Use Viewer Settings → **ICE / TURN** or `.env`:
+Set these in `server/wrangler.jsonc` / `wrangler secret`:
+
+```bash
+cd server
+npx wrangler secret put TURN_SHARED_SECRET
+# TURN_URLS and TURN_TTL_SECONDS can be vars (see wrangler.jsonc)
+npx wrangler deploy
+```
+
+`TURN_URLS` is a comma-separated list, for example:
+
+```text
+turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp
+```
+
+The TURN server must be coturn configured with `use-auth-secret` and the same
+`static-auth-secret`. Full coturn and verification instructions are in
+[`docs/TURN.md`](docs/TURN.md).
+
+### Development fallback
+
+Development builds only may use static credentials for quick LAN testing:
 
 ```dotenv
 EXPO_PUBLIC_TURN_URL=turn:turn.example.com:3478?transport=udp
@@ -444,18 +486,17 @@ EXPO_PUBLIC_TURN_USERNAME=...
 EXPO_PUBLIC_TURN_CREDENTIAL=...
 ```
 
-For TLS TURN, use `turns:` and the provider's port, for example:
-
-```dotenv
-EXPO_PUBLIC_TURN_URL=turns:turn.example.com:5349?transport=tcp
-```
+Production ignores these unless `EXPO_PUBLIC_ALLOW_STATIC_TURN=true` is set
+explicitly for a controlled deployment.
 
 ### Verification procedure
 
 1. Connect with TURN disabled on the same Wi-Fi. A direct candidate pair should succeed.
 2. Put the viewer on cellular data with normal ICE policy. Direct may work, or TURN may be selected.
 3. Enable **Force relay** and reconnect. The Diagnostics path must show `relay`.
-4. Disable **Force relay** again before the final Wi-Fi/cellular test.
+4. Wait past the credential TTL (default 10 minutes), reconnect, and confirm a
+   fresh `/turn-credentials` request succeeds.
+5. Disable **Force relay** again before the final Wi-Fi/cellular test.
 
 If direct fails and no TURN server is configured, the app will retry but cannot bypass a restrictive NAT. This is expected behavior, not a signaling failure.
 
@@ -504,22 +545,27 @@ Install on a connected phone:
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug APK is a development build and can load the JavaScript bundle from Metro. To build an APK with the JavaScript bundle included, use:
+The debug APK is a development build and can load the JavaScript bundle from Metro. To build a release APK or Play upload bundle with the JavaScript bundle included:
 
 ```bash
-cd android
-./gradlew assembleRelease
+npm run apk:release   # APK for local testing
+npm run bundle        # AAB for Play Console
 ```
 
-The generated Android project currently signs the release variant with a debug key. Configure a release signing key before distributing the APK. The build produces:
+Release builds read the upload key from `keystore.properties` in the repository
+root (gitignored) or the `FARVIEW_UPLOAD_*` environment variables. If no key is
+configured the release build is **unsigned** — it never falls back to the debug
+key. See [`docs/RELEASE_BUILD.md`](docs/RELEASE_BUILD.md) for key creation, Play
+App Signing, versioning and artifact verification.
 
 ```text
 android/app/build/outputs/apk/release/app-release.apk
+android/app/build/outputs/bundle/release/app-release.aab
 ```
 
 ### Android permissions
 
-`expo prebuild` generates an Android manifest that includes:
+The release manifest requests only:
 
 - `CAMERA`
 - `INTERNET`
@@ -528,7 +574,9 @@ android/app/build/outputs/apk/release/app-release.apk
 - `MODIFY_AUDIO_SETTINGS`
 - `WAKE_LOCK`
 
-The WebRTC config plugin's `RECORD_AUDIO` permission and Bluetooth permissions are explicitly removed. The Expo development menu may merge `SYSTEM_ALERT_WINDOW` and local-network permissions into debug APKs; these are development-only and are not used by FarView's streaming code.
+`RECORD_AUDIO`, storage, Bluetooth, vibration, biometric and other development
+permissions are removed with `blockedPermissions` in `app.json`. Verify the
+merged release manifest after building; see `docs/RELEASE_BUILD.md`.
 
 ### iOS note
 
@@ -539,7 +587,7 @@ Common TypeScript code is cross-platform and iOS camera usage text is configured
 ## 11. Two-phone smoke test
 
 1. Deploy or start the signaling Worker and apply the Supabase migration.
-2. Configure a TURN server on both phones.
+2. Configure TURN in the Worker (`TURN_URLS`, `TURN_SHARED_SECRET`); see `docs/TURN.md`.
 3. On phone B, create an account, confirm the email and sign in.
 4. On phone A, choose “Use this phone as a camera” and leave the pairing
    screen open.
@@ -647,17 +695,19 @@ FarView uses Supabase accounts plus device-scoped camera credentials:
   a viewer joins a room. Removed viewer IDs cannot register again, and open
   viewer sockets are closed on removal. Camera tokens are checked before a
   camera joins; revoked cameras cannot reconnect.
-- Media is never uploaded. Video, audio, snapshots, recordings and device
-  settings stay local; only account, home, device, pairing and connection
-  state is stored in the cloud.
-- Android backup is disabled (`allowBackup: false`) so local media and
-  credentials are excluded from OS cloud backup.
+- Live video is sent only to the paired viewer and is never recorded or
+  uploaded. Audio capture is disabled in this release. Account, home, device,
+  pairing and connection state are stored in the cloud.
+- Android backup is disabled (`allowBackup: false`) so local credentials are
+  excluded from OS cloud backup.
 - Signaling state is ephemeral; diagnostics stay on-device unless shared.
-- TURN relays encrypted media only when direct WebRTC is unavailable.
-- The Android build permits cleartext traffic for LAN development; use
-  HTTPS/WSS outside LAN development.
+- TURN relays encrypted media only when direct WebRTC is unavailable. Production
+  uses short-lived credentials issued by the Worker.
+- Release builds reject cleartext HTTP/WS and set
+  `android:usesCleartextTraffic="false"`; debug builds may use cleartext for LAN
+  development only.
 - Do not commit `.env`, `server/.env`, `.dev.vars`, service role keys, TURN
-  credentials, private endpoints, or device logs.
+  credentials, keystores, private endpoints, or device logs.
 
 ## 15. Known limitations
 

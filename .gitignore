@@ -19,6 +19,11 @@ expo-env.d.ts
 server/.dev.vars
 server/.wrangler/
 
+# release signing + generated site config
+keystore.properties
+android/keystore.properties
+site/config.js
+
 # builds
 *.apk
 *.aab

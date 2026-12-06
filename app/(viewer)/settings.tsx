@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,7 +18,13 @@ import { Field, TextButton } from '../../src/components/Field';
 import { Logo } from '../../src/components/Logo';
 import { StatusPill } from '../../src/components/StatusPill';
 import { Card, ListRow, SectionHeader } from '../../src/components/ui';
-import { APP_VERSION } from '../../src/config';
+import {
+  ACCOUNT_DELETION_URL,
+  APP_VERSION,
+  IS_PRODUCTION,
+  PRIVACY_POLICY_URL,
+  SUPPORT_EMAIL,
+} from '../../src/config';
 import { useDevices } from '../../src/state/devices';
 import { useViewer } from '../../src/state/viewer';
 import { useSettings } from '../../src/settings';
@@ -27,7 +34,10 @@ import {
   spacing,
   type AppearancePreference,
 } from '../../src/theme';
-import { isValidSignalingUrl } from '../../src/utils/signalingUrl';
+import {
+  displaySignalingUrl,
+  isValidSignalingUrl,
+} from '../../src/utils/signalingUrl';
 
 /**
  * Settings: account, devices, connection, appearance, privacy and mode.
@@ -130,6 +140,12 @@ export default function SettingsScreen() {
     { value: 'dark', label: 'Dark' },
   ];
 
+  const openLink = (url: string) => {
+    void Linking.openURL(url).catch(() => {
+      Alert.alert('Could not open link', url);
+    });
+  };
+
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.bg }]} edges={['top']}>
       <View style={[styles.header, { paddingHorizontal: spacing.lg }]}>
@@ -223,96 +239,146 @@ export default function SettingsScreen() {
         </Card>
 
         {/* Connection */}
-        <SectionHeader title="Connection" />
-        <Card style={styles.sectionCard}>
-          <Field
-            label="Worker URL"
-            value={draft.signalingUrl}
-            onChangeText={(signalingUrl) => edit({ signalingUrl })}
-            placeholder="https://farview-signaling.example.workers.dev"
-            keyboardType="url"
-            error={Boolean(error)}
-            hint={
-              error ?? 'Cloudflare Worker + Durable Object signaling endpoint.'
-            }
-          />
-          {error ? (
-            <Text style={[styles.error, { color: colors.danger }]}>{error}</Text>
-          ) : null}
-          <View style={styles.saveRow}>
-            <Button
-              title={saved ? 'Saved' : 'Save changes'}
-              onPress={save}
-              variant={saved ? 'secondary' : 'primary'}
-              style={styles.saveButton}
-            />
-            <TextButton title="Revert" onPress={() => setDraft(settings)} />
-          </View>
-        </Card>
-
-        {/* Advanced ICE */}
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => setShowAdvanced((value) => !value)}
-          style={({ pressed }) => [
-            styles.advancedToggle,
-            { backgroundColor: colors.panel, borderColor: colors.border },
-            pressed && { opacity: 0.7 },
-          ]}
-        >
-          <Text style={[styles.advancedTitle, { color: colors.text }]}>
-            ICE / TURN
-          </Text>
-          <Text style={[styles.advancedValue, { color: colors.textFaint }]}>
-            {draft.forceRelay ? 'Relay only' : 'STUN + TURN'} ·{' '}
-            {showAdvanced ? 'Hide' : 'Show'}
-          </Text>
-        </Pressable>
-        {showAdvanced ? (
-          <Card style={styles.sectionCard}>
-            <Field
-              label="STUN URLs"
-              value={draft.stunUrls}
-              onChangeText={(stunUrls) => edit({ stunUrls })}
-              placeholder="stun:stun.l.google.com:19302"
-              hint="Comma separated. STUN is enough on the same Wi-Fi."
-            />
-            <Field
-              label="TURN URL"
-              value={draft.turnUrl}
-              onChangeText={(turnUrl) => edit({ turnUrl })}
-              placeholder="turn:turn.example.com:3478?transport=udp"
-              hint="Required when both phones are behind restrictive NATs."
-            />
-            <Field
-              label="TURN username"
-              value={draft.turnUsername}
-              onChangeText={(turnUsername) => edit({ turnUsername })}
-            />
-            <Field
-              label="TURN credential"
-              value={draft.turnCredential}
-              onChangeText={(turnCredential) => edit({ turnCredential })}
-              secureTextEntry
-            />
-            <View style={styles.switchRow}>
-              <View style={styles.switchText}>
-                <Text style={[styles.switchTitle, { color: colors.text }]}>
-                  Force relay
-                </Text>
-                <Text style={[styles.switchHint, { color: colors.textFaint }]}>
-                  Route all media through TURN.
-                </Text>
-              </View>
-              <Switch
-                value={draft.forceRelay}
-                onValueChange={(forceRelay) => edit({ forceRelay })}
-                trackColor={{ false: colors.borderStrong, true: colors.primarySoft }}
-                thumbColor={draft.forceRelay ? colors.primary : colors.textFaint}
+        {IS_PRODUCTION ? (
+          <>
+            <SectionHeader title="Connection" />
+            <Card style={styles.sectionCard}>
+              <ListRow
+                icon="wifi"
+                title="FarView service"
+                subtitle={displaySignalingUrl(settings.signalingUrl) || 'Not configured'}
               />
-            </View>
-          </Card>
-        ) : null}
+              <View style={styles.switchRow}>
+                <View style={styles.switchText}>
+                  <Text style={[styles.switchTitle, { color: colors.text }]}>
+                    Relay media through TURN
+                  </Text>
+                  <Text style={[styles.switchHint, { color: colors.textFaint }]}>
+                    Use when a direct connection is blocked. Uses more data.
+                  </Text>
+                </View>
+                <Switch
+                  value={draft.forceRelay}
+                  onValueChange={(forceRelay) => {
+                    update({ forceRelay });
+                  }}
+                  trackColor={{
+                    false: colors.borderStrong,
+                    true: colors.primarySoft,
+                  }}
+                  thumbColor={
+                    draft.forceRelay ? colors.primary : colors.textFaint
+                  }
+                />
+              </View>
+              <Text style={[styles.privacyText, { color: colors.textFaint }]}>
+                Production builds use the built-in service endpoint. Developer
+                connection settings are hidden.
+              </Text>
+            </Card>
+          </>
+        ) : (
+          <>
+            <SectionHeader title="Connection" />
+            <Card style={styles.sectionCard}>
+              <Field
+                label="Worker URL"
+                value={draft.signalingUrl}
+                onChangeText={(signalingUrl) => edit({ signalingUrl })}
+                placeholder="https://farview-signaling.example.workers.dev"
+                keyboardType="url"
+                error={Boolean(error)}
+                hint={
+                  error ??
+                  'Cloudflare Worker + Durable Object signaling endpoint.'
+                }
+              />
+              {error ? (
+                <Text style={[styles.error, { color: colors.danger }]}>
+                  {error}
+                </Text>
+              ) : null}
+              <View style={styles.saveRow}>
+                <Button
+                  title={saved ? 'Saved' : 'Save changes'}
+                  onPress={save}
+                  variant={saved ? 'secondary' : 'primary'}
+                  style={styles.saveButton}
+                />
+                <TextButton title="Revert" onPress={() => setDraft(settings)} />
+              </View>
+            </Card>
+
+            {/* Advanced ICE (development only) */}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setShowAdvanced((value) => !value)}
+              style={({ pressed }) => [
+                styles.advancedToggle,
+                { backgroundColor: colors.panel, borderColor: colors.border },
+                pressed && { opacity: 0.7 },
+              ]}
+            >
+              <Text style={[styles.advancedTitle, { color: colors.text }]}>
+                ICE / TURN
+              </Text>
+              <Text style={[styles.advancedValue, { color: colors.textFaint }]}>
+                {draft.forceRelay ? 'Relay only' : 'STUN + TURN'} ·{' '}
+                {showAdvanced ? 'Hide' : 'Show'}
+              </Text>
+            </Pressable>
+            {showAdvanced ? (
+              <Card style={styles.sectionCard}>
+                <Field
+                  label="STUN URLs"
+                  value={draft.stunUrls}
+                  onChangeText={(stunUrls) => edit({ stunUrls })}
+                  placeholder="stun:stun.l.google.com:19302"
+                  hint="Comma separated. STUN is enough on the same Wi-Fi."
+                />
+                <Field
+                  label="TURN URL"
+                  value={draft.turnUrl}
+                  onChangeText={(turnUrl) => edit({ turnUrl })}
+                  placeholder="turn:turn.example.com:3478?transport=udp"
+                  hint="Development fallback. Production requests short-lived credentials from the Worker."
+                />
+                <Field
+                  label="TURN username"
+                  value={draft.turnUsername}
+                  onChangeText={(turnUsername) => edit({ turnUsername })}
+                />
+                <Field
+                  label="TURN credential"
+                  value={draft.turnCredential}
+                  onChangeText={(turnCredential) => edit({ turnCredential })}
+                  secureTextEntry
+                />
+                <View style={styles.switchRow}>
+                  <View style={styles.switchText}>
+                    <Text style={[styles.switchTitle, { color: colors.text }]}>
+                      Force relay
+                    </Text>
+                    <Text style={[styles.switchHint, { color: colors.textFaint }]}>
+                      Route all media through TURN.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={draft.forceRelay}
+                    onValueChange={(forceRelay) => edit({ forceRelay })}
+                    trackColor={{
+                      false: colors.borderStrong,
+                      true: colors.primarySoft,
+                    }}
+                    thumbColor={
+                      draft.forceRelay ? colors.primary : colors.textFaint
+                    }
+                  />
+                </View>
+              </Card>
+            ) : null}
+          </>
+        )}
 
         {/* Appearance */}
         <SectionHeader title="Appearance" />
@@ -353,11 +419,31 @@ export default function SettingsScreen() {
         <SectionHeader title="Privacy" />
         <Card style={styles.sectionCard}>
           <Text style={[styles.privacyText, { color: colors.textMuted }]}>
-            Video, audio, recordings and device settings stay on your devices.
-            Only account, device and pairing state is stored in the cloud.
+            Live video is sent only to the viewer you approved and is not
+            recorded by FarView. Account, device, pairing and connection state
+            are stored in the cloud. Diagnostics stay on this phone unless you
+            share them.
           </Text>
           <ListRow
+            icon="shield"
+            title="Privacy policy"
+            subtitle="What is collected, why and for how long"
+            onPress={() => openLink(PRIVACY_POLICY_URL)}
+          />
+          <ListRow
+            icon="person"
+            title="Request account deletion"
+            subtitle="Delete your account without the app"
+            onPress={() => openLink(ACCOUNT_DELETION_URL)}
+          />
+          <ListRow
             icon="info"
+            title="Contact support"
+            subtitle={SUPPORT_EMAIL}
+            onPress={() => openLink(`mailto:${SUPPORT_EMAIL}`)}
+          />
+          <ListRow
+            icon="trash"
             title="Clear local data"
             subtitle="Stored connection settings and activity history"
             onPress={() => {

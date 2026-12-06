@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +15,11 @@ import { useAuth } from '../../src/auth/AuthProvider';
 import { Button } from '../../src/components/Button';
 import { Icon } from '../../src/components/Icon';
 import { Card, ListRow, SectionHeader } from '../../src/components/ui';
+import {
+  ACCOUNT_DELETION_URL,
+  PRIVACY_POLICY_URL,
+  SUPPORT_EMAIL,
+} from '../../src/config';
 import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
 
@@ -41,7 +47,7 @@ export default function AccountScreen() {
   const confirmDelete = () => {
     Alert.alert(
       'Delete your account?',
-      'This permanently deletes your account, homes, device registrations and pairings. Cameras cannot reconnect with their old credentials. Video and recordings on your phones are not affected.',
+      'This permanently deletes your account, homes, device registrations and pairings. Cameras cannot reconnect with their old credentials. Live video is not recorded, so there is no cloud video to delete.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -132,18 +138,53 @@ export default function AccountScreen() {
         <SectionHeader title="Data" />
         <Card style={styles.sectionCard}>
           <Text style={[styles.body, { color: colors.textMuted }]}>
-            FarView stores account, home, device and pairing state in the
-            cloud. Video, audio, snapshots, recordings, activity and device
-            settings stay on your devices and are never uploaded.
+            FarView stores account, home, device, pairing and connection state
+            in the cloud. Live video is streamed to your viewer and is not
+            recorded or uploaded to cloud storage. Diagnostics stay on this
+            phone unless you share them.
           </Text>
+          <ListRow
+            icon="shield"
+            title="Privacy policy"
+            subtitle="What is collected, why and for how long"
+            onPress={() => {
+              void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {
+                Alert.alert('Could not open the privacy policy', PRIVACY_POLICY_URL);
+              });
+            }}
+          />
+          <ListRow
+            icon="info"
+            title="Contact support"
+            subtitle={SUPPORT_EMAIL}
+            onPress={() => {
+              void Linking.openURL(`mailto:${SUPPORT_EMAIL}`).catch(() => {
+                Alert.alert('Could not open email', SUPPORT_EMAIL);
+              });
+            }}
+          />
         </Card>
 
         <SectionHeader title="Danger zone" />
         <Card style={styles.sectionCard}>
           <Text style={[styles.body, { color: colors.textMuted }]}>
-            Deleting your account removes all homes, paired cameras and device
-            registrations. Camera credentials are invalidated immediately.
+            Deleting your account immediately revokes camera credentials and
+            stops open streams. You can also request deletion from the web page
+            without the app.
           </Text>
+          <ListRow
+            icon="person"
+            title="Delete from the web"
+            subtitle="Sign in on the account deletion page"
+            onPress={() => {
+              void Linking.openURL(ACCOUNT_DELETION_URL).catch(() => {
+                Alert.alert(
+                  'Could not open the deletion page',
+                  ACCOUNT_DELETION_URL,
+                );
+              });
+            }}
+          />
           <Button
             title={busy ? 'Deleting…' : 'Delete account'}
             variant="danger"

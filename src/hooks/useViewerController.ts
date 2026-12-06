@@ -9,6 +9,7 @@ import {
 import type { SessionPhase } from '../types';
 import { createClientId } from '../utils/id';
 import { buildIceConfig, describeIceConfig } from '../webrtc/ice';
+import { resolveIceConfig } from '../webrtc/turn';
 import { ViewerSession } from '../webrtc/viewerSession';
 import { useLogger } from './useLogger';
 
@@ -31,6 +32,9 @@ export function useViewerController(
   const [connectionTimeMs, setConnectionTimeMs] = useState<number | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
   const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
+  const [iceSummary, setIceSummary] = useState(() =>
+    describeIceConfig(buildIceConfig(settings)),
+  );
 
   const { entries, log, clear } = useLogger();
   const clientRef = useRef<SignalingClient | null>(null);
@@ -39,6 +43,7 @@ export function useViewerController(
   const lastRestartRequestRef = useRef(0);
   const joinedOnceRef = useRef(false);
   const cameraPeerIdRef = useRef<string | null>(null);
+  const connectAttemptRef = useRef(0);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const getTokenRef = useRef(getAccessToken);
@@ -87,6 +92,7 @@ export function useViewerController(
     setPhaseDetail(reason);
     joinedOnceRef.current = false;
     cameraPeerIdRef.current = null;
+    connectAttemptRef.current += 1;
   }, []);
 
   const connect = useCallback(
@@ -97,122 +103,145 @@ export function useViewerController(
         return;
       }
 
-      // Tear down any previous attempt.
-      clientRef.current?.disconnect('reconnecting');
-      clientRef.current = null;
-      sessionRef.current?.stop('reconnecting');
-      sessionRef.current = null;
-      if (restartTimerRef.current) {
-        clearTimeout(restartTimerRef.current);
-        restartTimerRef.current = null;
-      }
-      lastRestartRequestRef.current = 0;
-      joinedOnceRef.current = false;
-      cameraPeerIdRef.current = null;
+      void (async () => {
+        const attempt = ++connectAttemptRef.current;
 
-      const current = settingsRef.current;
-      const ice = buildIceConfig(current);
+        // Tear down any previous attempt.
+        clientRef.current?.disconnect('reconnecting');
+        clientRef.current = null;
+        sessionRef.current?.stop('reconnecting');
+        sessionRef.current = null;
+        if (restartTimerRef.current) {
+          clearTimeout(restartTimerRef.current);
+          restartTimerRef.current = null;
+        }
+        lastRestartRequestRef.current = 0;
+        joinedOnceRef.current = false;
+        cameraPeerIdRef.current = null;
 
-      setActiveCameraId(target);
-      setRemoteStream(null);
-      setPc(null);
-      setConnectionTimeMs(null);
-      setConnectedAt(null);
-      setCameraOnline(false);
-      setPhase('idle');
-      setPhaseDetail(undefined);
-      log('info', `Connecting to camera ${target}`);
+        const current = settingsRef.current;
 
-      const session = new ViewerSession({
-        ice,
-        sendSignal: (data) => {
-          const client = clientRef.current;
-          const peerId = cameraPeerIdRef.current ?? target;
-          if (!client) return;
-          client.send({ type: 'signal', to: peerId, data });
-        },
-        onRemoteStream: setRemoteStream,
-        onPeerConnection: setPc,
-        onPhase: (nextPhase, detail) => {
-          setPhase(nextPhase);
+        setActiveCameraId(target);
+        setRemoteStream(null);
+        setPc(null);
+        setConnectionTimeMs(null);
+        setConnectedAt(null);
+        setCameraOnline(false);
+        setPhase('idle');
+        setPhaseDetail(undefined);
+        log('info', `Connecting to camera ${target}`);
+
+        try {
+          const { ice, summary, warning } = await resolveIceConfig(
+            current,
+            () => getTokenRef.current(),
+          );
+          if (attempt !== connectAttemptRef.current) return;
+          if (warning) log('warn', warning);
+          setIceSummary(summary);
+
+          const session = new ViewerSession({
+            ice,
+            sendSignal: (data) => {
+              const client = clientRef.current;
+              const peerId = cameraPeerIdRef.current ?? target;
+              if (!client) return;
+              client.send({ type: 'signal', to: peerId, data });
+            },
+            onRemoteStream: setRemoteStream,
+            onPeerConnection: setPc,
+            onPhase: (nextPhase, detail) => {
+              setPhase(nextPhase);
+              setPhaseDetail(detail);
+              if (nextPhase === 'failed') {
+                log('warn', `Viewer session failed: ${detail ?? 'unknown'}`);
+                requestRestart();
+              }
+            },
+            onConnected: (elapsedMs) => {
+              setConnectionTimeMs(elapsedMs);
+              setConnectedAt(Date.now());
+              lastRestartRequestRef.current = 0;
+            },
+            log,
+          });
+          sessionRef.current = session;
+
+          const client = new SignalingClient({
+            baseUrl: current.signalingUrl,
+            role: 'viewer',
+            cameraId: target,
+            getToken: () => getTokenRef.current(),
+            clientId: createClientId('view'),
+            deviceId: current.deviceId || undefined,
+            onStatus: (status, detail) => {
+              setSignaling(status);
+              setSignalingDetail(detail);
+            },
+            onLog: log,
+            onMessage: (message) => {
+              switch (message.type) {
+                case 'hello-ok': {
+                  const reconnected = joinedOnceRef.current;
+                  joinedOnceRef.current = true;
+                  cameraPeerIdRef.current = message.peerId ?? null;
+                  setCameraOnline(message.peerOnline);
+                  log(
+                    'info',
+                    `Joined room ${message.cameraId} (camera ${message.peerOnline ? 'online' : 'offline'})`,
+                  );
+                  if (reconnected && message.peerOnline) {
+                    // The signaling socket reconnected but the old peer
+                    // connection may be dead. Ask the camera for a fresh offer.
+                    log(
+                      'info',
+                      'Signaling reconnected; requesting a fresh stream',
+                    );
+                    clientRef.current?.send({ type: 'request-stream' });
+                  }
+                  break;
+                }
+                case 'peer-status':
+                  if (message.role === 'camera') {
+                    cameraPeerIdRef.current = message.online
+                      ? message.peerId ?? null
+                      : null;
+                    setCameraOnline(message.online);
+                    log(
+                      'info',
+                      `Camera is ${message.online ? 'online' : 'offline'}`,
+                    );
+                  }
+                  break;
+                case 'signal':
+                  sessionRef.current?.handleSignal(message.data);
+                  break;
+                case 'stream-stopped':
+                  log('warn', `Camera stopped the stream: ${message.reason}`);
+                  stopAll('stopped by camera');
+                  break;
+                case 'error':
+                  if (message.code === 'session-timeout') {
+                    stopAll('session timeout');
+                  }
+                  break;
+                default:
+                  break;
+              }
+            },
+          });
+
+          clientRef.current = client;
+          client.connect();
+        } catch (error) {
+          if (attempt !== connectAttemptRef.current) return;
+          const detail =
+            error instanceof Error ? error.message : 'Unknown error';
+          log('error', `Could not connect to camera ${target}: ${detail}`);
+          setPhase('failed');
           setPhaseDetail(detail);
-          if (nextPhase === 'failed') {
-            log('warn', `Viewer session failed: ${detail ?? 'unknown'}`);
-            requestRestart();
-          }
-        },
-        onConnected: (elapsedMs) => {
-          setConnectionTimeMs(elapsedMs);
-          setConnectedAt(Date.now());
-          lastRestartRequestRef.current = 0;
-        },
-        log,
-      });
-      sessionRef.current = session;
-
-      const client = new SignalingClient({
-        baseUrl: current.signalingUrl,
-        role: 'viewer',
-        cameraId: target,
-        getToken: () => getTokenRef.current(),
-        clientId: createClientId('view'),
-        deviceId: current.deviceId || undefined,
-        onStatus: (status, detail) => {
-          setSignaling(status);
-          setSignalingDetail(detail);
-        },
-        onLog: log,
-        onMessage: (message) => {
-          switch (message.type) {
-            case 'hello-ok': {
-              const reconnected = joinedOnceRef.current;
-              joinedOnceRef.current = true;
-              cameraPeerIdRef.current = message.peerId ?? null;
-              setCameraOnline(message.peerOnline);
-              log(
-                'info',
-                `Joined room ${message.cameraId} (camera ${message.peerOnline ? 'online' : 'offline'})`,
-              );
-              if (reconnected && message.peerOnline) {
-                // The signaling socket reconnected but the old peer
-                // connection may be dead. Ask the camera for a fresh offer.
-                log('info', 'Signaling reconnected; requesting a fresh stream');
-                clientRef.current?.send({ type: 'request-stream' });
-              }
-              break;
-            }
-            case 'peer-status':
-              if (message.role === 'camera') {
-                cameraPeerIdRef.current = message.online
-                  ? message.peerId ?? null
-                  : null;
-                setCameraOnline(message.online);
-                log(
-                  'info',
-                  `Camera is ${message.online ? 'online' : 'offline'}`,
-                );
-              }
-              break;
-            case 'signal':
-              sessionRef.current?.handleSignal(message.data);
-              break;
-            case 'stream-stopped':
-              log('warn', `Camera stopped the stream: ${message.reason}`);
-              stopAll('stopped by camera');
-              break;
-            case 'error':
-              if (message.code === 'session-timeout') {
-                stopAll('session timeout');
-              }
-              break;
-            default:
-              break;
-          }
-        },
-      });
-
-      clientRef.current = client;
-      client.connect();
+        }
+      })();
     },
     [log, requestRestart, stopAll],
   );
@@ -228,6 +257,7 @@ export function useViewerController(
 
   useEffect(() => {
     return () => {
+      connectAttemptRef.current += 1;
       if (restartTimerRef.current) {
         clearTimeout(restartTimerRef.current);
         restartTimerRef.current = null;
@@ -250,7 +280,7 @@ export function useViewerController(
     connectionTimeMs,
     connectedAt,
     activeCameraId,
-    iceSummary: describeIceConfig(buildIceConfig(settings)),
+    iceSummary,
     entries,
     log,
     clearLogs: clear,
