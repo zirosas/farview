@@ -5,89 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Delete your FarView account</title>
     <meta name="robots" content="index,follow" />
-    <style>
-      :root {
-        color-scheme: light dark;
-        --primary: #00a89d;
-        --bg: #f5f7fa;
-        --panel: #ffffff;
-        --text: #12151c;
-        --muted: #4c5665;
-        --border: #dfe4ea;
-        --danger: #c62828;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --primary: #00d2c4;
-          --bg: #12151c;
-          --panel: #1b2029;
-          --text: #f5f7fa;
-          --muted: #adb6c3;
-          --border: #2b323d;
-          --danger: #ff8a80;
-        }
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      }
-      main { max-width: 640px; margin: 0 auto; padding: 40px 20px 72px; }
-      .card {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 28px;
-      }
-      h1 { margin: 0 0 8px; font-size: 28px; letter-spacing: -0.02em; }
-      h2 { margin: 28px 0 8px; font-size: 19px; }
-      p, li { color: var(--muted); }
-      strong { color: var(--text); }
-      a { color: var(--primary); }
-      label { display: block; margin-top: 16px; font-weight: 600; font-size: 14px; }
-      input[type="email"], input[type="password"] {
-        width: 100%;
-        margin-top: 6px;
-        padding: 12px 14px;
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        background: var(--bg);
-        color: var(--text);
-        font: inherit;
-      }
-      .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 20px; font-weight: 400; }
-      .check input { margin-top: 4px; }
-      button {
-        margin-top: 22px;
-        width: 100%;
-        padding: 13px 16px;
-        border: 0;
-        border-radius: 12px;
-        background: #c62828;
-        color: #fff;
-        font: inherit;
-        font-weight: 700;
-        cursor: pointer;
-      }
-      button:disabled { opacity: 0.6; cursor: progress; }
-      .notice {
-        margin-top: 18px;
-        padding: 12px 14px;
-        border-radius: 10px;
-        border: 1px solid var(--border);
-        font-size: 14px;
-        color: var(--muted);
-      }
-      .notice.error { border-color: var(--danger); color: var(--danger); }
-      .notice.ok { border-color: var(--primary); color: var(--primary); }
-      .hidden { display: none; }
-      footer { margin-top: 28px; font-size: 13px; color: var(--muted); }
-    </style>
+    <link rel="icon" href="./assets/favicon.png" />
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header"><div class="wrap header-inner"><a class="brand" href="./"><img src="./assets/mark.svg" alt="" width="38" height="38">FarView</a><nav aria-label="Main navigation"><a href="./support.html">Support</a><a href="./">Home</a></nav></div></header>
+    <main id="main" class="wrap document">
       <div class="card">
         <h1>Delete your FarView account</h1>
         <p>
@@ -100,7 +24,7 @@
 
         <h2>Delete with your FarView account</h2>
         <p>
-          Sign in with the same email and password you use in the app.
+          Sign in with the same email and password you use in the app. If you use Google sign-in and have no password, email <a href="mailto:zirosas@gmail.com?subject=FarView%20account%20deletion">zirosas@gmail.com</a> from your account address to request deletion.
         </p>
 
         <form id="delete-form">
@@ -114,93 +38,24 @@
             <span>I understand that this permanently deletes my account and cannot be undone.</span>
           </label>
 
-          <button id="submit" type="submit">Delete my account</button>
+          <button id="submit" class="button danger" type="submit" disabled>Delete my account</button>
         </form>
 
         <div id="message" class="notice hidden" role="status" aria-live="polite"></div>
 
         <h2>Cannot sign in?</h2>
         <p>
-          Email <a href="mailto:support@farview.app">support@farview.app</a> from
+          Email <a href="mailto:zirosas@gmail.com">zirosas@gmail.com</a> from
           the address on the account. We may ask you to verify control of the
           account before deleting it. See the
           <a href="./privacy.html">privacy policy</a> for retention details.
         </p>
       </div>
-      <footer>FarView · Account deletion</footer>
+      <footer><a href="./">FarView</a> · <a href="./support.html">Support</a> · Account deletion</footer>
     </main>
 
-    <script src="./config.js"></script>
-    <script type="module">
-      import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-
-      const form = document.getElementById('delete-form');
-      const button = document.getElementById('submit');
-      const message = document.getElementById('message');
-
-      function show(text, kind) {
-        message.textContent = text;
-        message.className = `notice ${kind || ''}`.trim();
-        message.classList.remove('hidden');
-      }
-
-      const config = window.FARVIEW_CONFIG;
-      if (!config || !config.supabaseUrl || !config.supabaseAnonKey || !config.signalingUrl) {
-        button.disabled = true;
-        show(
-          'Account deletion is not configured on this deployment. Please contact support@farview.app.',
-          'error',
-        );
-      }
-
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        if (!config) return;
-
-        const email = document.getElementById('email').value.trim();
-        const password = document.getElementById('password').value;
-        const confirmed = document.getElementById('confirm').checked;
-        if (!confirmed) {
-          show('Please confirm that you understand this is permanent.', 'error');
-          return;
-        }
-
-        button.disabled = true;
-        show('Signing in…');
-
-        try {
-          const supabase = createClient(config.supabaseUrl, config.supabaseAnonKey, {
-            auth: { persistSession: false, autoRefreshToken: false },
-          });
-          const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-          if (error || !data.session) {
-            throw new Error(error?.message || 'Could not sign in.');
-          }
-
-          show('Deleting your account…');
-          const base = config.signalingUrl.trim().replace(/\/+$/, '');
-          const response = await fetch(`${base}/account`, {
-            method: 'DELETE',
-            headers: { authorization: `Bearer ${data.session.access_token}` },
-          });
-          if (!response.ok) {
-            throw new Error(`Server returned HTTP ${response.status}.`);
-          }
-
-          await supabase.auth.signOut().catch(() => undefined);
-          form.classList.add('hidden');
-          show(
-            'Your FarView account and related device data have been deleted.',
-            'ok',
-          );
-        } catch (error) {
-          show(
-            error instanceof Error ? error.message : 'Account deletion failed. Please try again.',
-            'error',
-          );
-          button.disabled = false;
-        }
-      });
-    </script>
+    <noscript><p class="wrap">JavaScript is required for direct deletion. You can also request deletion by emailing <a href="mailto:zirosas@gmail.com?subject=FarView%20account%20deletion">zirosas@gmail.com</a> from your account address.</p></noscript>
+    <script src="./config.js" defer></script>
+    <script src="./delete-account.js" defer></script>
   </body>
 </html>

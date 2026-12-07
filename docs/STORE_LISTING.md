@@ -6,7 +6,7 @@ behaviour.
 
 ## 1. Store listing
 
-**App name (30 chars max):** FarView — Live Camera
+**App name (30 chars max):** FarView - Live Camera
 
 **Short description (80 chars max):**
 
@@ -20,9 +20,9 @@ from another phone, wherever you are.
 
 CAMERA PHONE
 • Leave an old phone at home on Wi-Fi.
-• The camera only captures while you are watching, so it stays cool and saves
-  battery.
-• Screen stays awake while Use as Camera mode is open.
+• Video capture starts when a viewer connects and stops when viewing ends.
+• Keep Camera Mode open and the screen on. Background and screen-off streaming
+  are not supported in this release.
 
 VIEWER PHONE
 • Sign in, pair a camera once, then watch from Wi-Fi or mobile data.
@@ -36,9 +36,9 @@ PRIVACY
 • Only account, device, pairing and connection state are stored in the cloud.
 • Delete your account in the app or from the web at any time.
 
-FarView is designed for personal use: pets, family, a garden, a holiday home or
-a building you want to keep an eye on. It is not a certified security or
-medical monitoring system.
+FarView is a personal live-viewing tool for looking in on a space from another
+phone. Connections can be interrupted. It is not a certified security, medical
+or safety monitoring system.
 
 Audio capture is disabled in this release. You need two Android phones to use
 FarView, and both phones need an internet connection.
@@ -46,29 +46,29 @@ FarView, and both phones need an internet connection.
 
 **Category:** House & Home (alternative: Lifestyle)
 
-**Contact email:** support@farview.app (replace with a monitored mailbox)
+**Contact email:** zirosas@gmail.com (operator: zirosas)
 
 **Privacy policy URL:** https://zirosas.github.io/farview/privacy.html
 
 **Account deletion URL:** https://zirosas.github.io/farview/delete-account.html
 
-**Website (optional):** repository or product page
+**Website:** https://zirosas.github.io/farview/
 
 ## 2. Graphics checklist
 
 | Asset | Requirement | Status |
 |---|---|---|
-| App icon | 512×512 PNG, 32-bit | Use `assets/icon.png` source |
-| Feature graphic | 1024×500 PNG/JPEG | To create from brand assets |
-| Phone screenshots | 2–8, 16:9 or 9:16, min 1080 px | Capture from a release build |
+| App icon | 512×512 PNG, 32-bit | Ready: `docs/store/icon-512.png` |
+| Feature graphic | 1024×500 PNG/JPEG | Ready: `docs/store/feature-graphic.png` |
+| Phone screenshots | At least 2; follow Console dimensions; use real release captures | Capture from a release build |
 | Tablet screenshots | Optional | — |
 | Short video | Optional YouTube link | — |
 
 Suggested screenshot set: Home with a connected camera, live viewer, camera
 standby screen, pairing approval, Settings privacy section, Diagnostics.
 
-Do not show real personal data or unlicensed content. If a screenshot shows the
-`support@farview.app` placeholder, finalise the address first.
+Do not show real personal data or unlicensed content. Use `zirosas@gmail.com` for the support/privacy contact and `zirosas` as operator.
+The brand specification and generated asset sources are in `docs/brand/README.md`.
 
 ## 3. App access for reviewers
 
@@ -97,25 +97,25 @@ release.
 
 | Play category | Collected? | Shared? | Purpose | Notes |
 |---|---|---|---|---|
-| Personal info → Email address | Yes | Service providers only | Account management, authentication | Supabase Auth; optional Google sign-in returns email |
-| Personal info → Name | Optional | Service providers only | Display name from Google sign-in | Only if Google sign-in is used |
+| Personal info → Email address | Yes | Assess service-provider exemption | Account management, authentication | Supabase Auth; optional Google sign-in returns email |
+| Personal info → Name | Optional | Assess service-provider exemption | Display name from Google sign-in | Only if Google sign-in is used |
 | App activity → Other actions | No | — | — | No analytics or advertising SDK |
 | App info and performance → Crash logs | No, unless Play vitals is counted | No | — | FarView has no crash SDK; Play collects vitals at platform level |
 | App info and performance → Diagnostics | No | — | — | Diagnostics stay on-device and are shared only manually |
-| Device or other IDs → Device or other IDs | Yes | Service providers only | Device registration, pairing, online status | Per-install ID; camera device token stored hashed |
+| Device or other IDs → Device or other IDs | Yes | Assess service-provider exemption | Device registration, pairing, online status | Per-install ID; camera device token stored hashed |
 | Location | No | — | — | No location permission or collection |
-| Photos and videos | No | — | — | Camera frames are streamed live, never uploaded or stored |
+| Photos and videos | Assess ephemeral processing | Assess user-initiated transfer | Live viewing | Live media is transmitted directly or via TURN; no cloud recording. Assess the ephemeral processing and sharing rules; do not infer “not collected” from no storage alone. |
 | Audio | No | — | — | Audio capture disabled |
 | Messages | No | — | — | — |
 | Contacts / Calendar / Files | No | — | — | Storage permissions removed in release |
-| Network / IP address | Yes (transient) | Service providers | Security, rate limiting, signaling, relay | Processed by Cloudflare/Supabase/TURN as necessary metadata |
+| Network / IP address | Yes (transient) | Assess service-provider exemption | Security, rate limiting, signaling, relay | Processed by Cloudflare/Supabase/TURN as necessary metadata |
 
 Other answers:
 
 - **Is all data encrypted in transit?** Yes — HTTPS/WSS and DTLS-SRTP.
 - **Can users request data deletion?** Yes — in-app and web page.
 - **Data deletion URL:** the account-deletion URL above.
-- **Is data shared with third parties?** Only service providers (Supabase,
+- **Is data shared with third parties?** Assess the service-provider and user-initiated transfer exemptions; providers include (Supabase,
   Cloudflare, TURN host, Google for optional sign-in) acting on FarView's behalf.
   No advertising, analytics or data sale.
 - **Family policy:** not directed to children under 13.
@@ -148,7 +148,8 @@ Answer truthfully; the questionnaire result depends on the current Play rules.
 2. Closed testing: if the account is a new personal developer account, check the
    current 12-testers / 14-day requirement before applying for production
    access.
-3. Production: staged rollout 5% → 20% → 50% → 100%, watching Android vitals and
+3. Production: follow the Console options for the initial publication. Use staged
+   rollout on subsequent updates where supported, watching Android vitals and
    crash/ANR reports.
 4. Keep the previous AAB and a rollback plan (`docs/OPERATIONS.md`).
 

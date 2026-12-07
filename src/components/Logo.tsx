@@ -3,11 +3,11 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { useTheme } from '../theme';
 
-import darkMark from '../../assets/eye.png';
-import lightMark from '../../assets/eye-dark.png';
+import darkMark from '../../assets/mark-light.png';
+import lightMark from '../../assets/mark-dark.png';
 
 /**
- * FarView logo: the eye mark plus the "farview." wordmark.
+ * FarView logo: the approved two-device mark and FarView wordmark.
  * The mark asset is swapped per colour scheme for contrast.
  */
 export function Logo({
@@ -32,7 +32,7 @@ export function Logo({
             { color: colors.text, fontSize: size * 0.78 },
           ]}
         >
-          farview.
+          FarView
         </Text>
       ) : null}
     </View>
@@ -49,7 +49,7 @@ const styles = StyleSheet.create({
     gap: 0,
   },
   wordmark: {
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: -0.5,
   },
 });

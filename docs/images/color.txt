@@ -1,0 +1,24 @@
+Deep Forest
+Primary / Logo / Headings
+#142D2B
+
+Teal Green
+Secondary / Interactive elements
+#327D70
+
+Soft Mint
+Accent / Highlights
+#BCE2D4
+
+Off White
+Background / Sections
+#F5F7F4
+
+Pure White
+Surface / Cards
+#FFFFFF
+
+Color Balance
+70% Neutral20% Deep Forest7% Teal3% Mint
+
+緑色を多用するのではなく、白をベースにDeep Forestでデザインを引き締める。Mintはアクセントとして限定的に使う。

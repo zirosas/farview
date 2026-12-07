@@ -7,6 +7,7 @@ on:
     paths:
       - 'site/**'
       - 'scripts/build-site.mjs'
+      - 'scripts/check-site.mjs'
       - '.github/workflows/pages.yml'
 
 permissions:
@@ -36,9 +37,11 @@ jobs:
           FARVIEW_SIGNALING_URL: ${{ vars.FARVIEW_SIGNALING_URL }}
           FARVIEW_SUPPORT_EMAIL: ${{ vars.FARVIEW_SUPPORT_EMAIL }}
         run: node scripts/build-site.mjs
+      - name: Check public pages and release assets
+        run: node scripts/check-site.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: dist/site
       - id: deployment
         uses: actions/deploy-pages@v4

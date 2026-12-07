@@ -1,0 +1,13 @@
+Brand Direction Summary
+Element	Direction
+Branding	Modern Utility × Privacy First
+Logo	Connection — Two Devices
+Color	Deep Forest / Teal / Mint
+Typography	Manrope / Inter
+LP Style	Minimal Software Product
+Hero Visual	Camera & Viewer App UI
+Layout	Clean Grid / Bento Grid
+Icons	Lucide / Outline
+Photography	必要最低限
+Animation	Subtle / Functional
+Tone	Simple, Clear, Confident

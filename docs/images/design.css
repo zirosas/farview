@@ -1,0 +1,27 @@
+:root {
+  /* Brand Colors */
+  --color-primary: #142D2B;
+  --color-secondary: #327D70;
+  --color-accent: #BCE2D4;
+  --color-background: #F5F7F4;
+  --color-surface: #FFFFFF;
+
+  /* Text */
+  --color-text: #142D2B;
+  --color-text-muted: #52635F;
+  --color-border: #DCE5E0;
+
+  /* Typography */
+  --font-heading: 'Manrope', sans-serif;
+  --font-body: 'Inter', sans-serif;
+
+  /* Border Radius */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  /* Layout */
+  --container-width: 1200px;
+  --section-spacing: 120px;
+}

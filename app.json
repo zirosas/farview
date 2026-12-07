@@ -7,19 +7,19 @@
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
-    "backgroundColor": "#12151C",
+    "backgroundColor": "#142D2B",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#12151C"
+      "backgroundColor": "#142D2B"
     },
     "android": {
       "package": "app.farview.mobile",
-      "versionCode": 1,
+      "versionCode": 2,
       "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#00D2C4"
+        "backgroundColor": "#142D2B"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [

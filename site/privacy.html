@@ -5,72 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FarView Privacy Policy</title>
     <meta name="robots" content="index,follow" />
-    <style>
-      :root {
-        color-scheme: light dark;
-        --primary: #00a89d;
-        --bg: #f5f7fa;
-        --panel: #ffffff;
-        --text: #12151c;
-        --muted: #4c5665;
-        --border: #dfe4ea;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --primary: #00d2c4;
-          --bg: #12151c;
-          --panel: #1b2029;
-          --text: #f5f7fa;
-          --muted: #adb6c3;
-          --border: #2b323d;
-        }
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      }
-      main {
-        max-width: 760px;
-        margin: 0 auto;
-        padding: 40px 20px 72px;
-      }
-      .card {
-        background: var(--panel);
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 28px;
-      }
-      h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: -0.02em; }
-      h2 { margin: 32px 0 8px; font-size: 19px; }
-      p, li { color: var(--muted); }
-      strong { color: var(--text); }
-      a { color: var(--primary); }
-      .meta { font-size: 14px; color: var(--muted); }
-      .summary {
-        margin-top: 20px;
-        border-left: 3px solid var(--primary);
-        padding: 2px 0 2px 16px;
-      }
-      table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
-      th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--border); }
-      th { color: var(--text); }
-      td { color: var(--muted); }
-      footer { margin-top: 28px; font-size: 13px; color: var(--muted); }
-    </style>
+    <link rel="icon" href="./assets/favicon.png" />
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header"><div class="wrap header-inner"><a class="brand" href="./"><img src="./assets/mark.svg" alt="" width="38" height="38">FarView</a><nav aria-label="Main navigation"><a href="./support.html">Support</a><a href="./">Home</a></nav></div></header>
+    <main id="main" class="wrap document">
       <div class="card">
         <h1>FarView Privacy Policy</h1>
-        <p class="meta">Effective date: 6 December 2026 · Last updated: 6 December 2026</p>
+        <p class="meta">Effective date: 6 December 2026 · Last updated: 8 December 2026</p>
 
         <div class="summary">
           <p>
             <strong>Short version:</strong> FarView is a live camera app. It
-            does not record, store or upload your video. The app stores the
+            does not record or store your video. The app stores the
             account, device and pairing information needed to connect your
             phones, and WebRTC media is sent directly or relayed through TURN
             without being saved.
@@ -79,31 +28,30 @@
 
         <h2>1. Who we are</h2>
         <p>
-          FarView (“FarView”, “we”, “us”) is operated by the FarView developer.
+          FarView (“FarView”, “we”, “us”) is developed and operated by <strong>zirosas</strong>.
           For privacy questions, contact
-          <a href="mailto:support@farview.app">support@farview.app</a>. This
-          policy applies to the FarView Android app and the FarView sign-in and
-          account-deletion web pages.
+          <a href="mailto:zirosas@gmail.com">zirosas@gmail.com</a>. This
+          policy applies to the FarView Android app and the FarView website, support and account-deletion pages.
         </p>
 
         <h2>2. What FarView does with video and audio</h2>
         <ul>
           <li>FarView sends live video from the camera phone to the viewer you approved.</li>
           <li>Media uses WebRTC with DTLS-SRTP encryption. When a direct path is not possible, encrypted media is relayed through a TURN server.</li>
-          <li>FarView does not record, store, upload, index or analyze your video or audio. There is no cloud recording, snapshot, event clip or AI detection feature in this release.</li>
+          <li>FarView does not record, store, index or analyze your video or audio. There is no cloud recording, snapshot, event clip or AI detection feature in this release.</li>
           <li>Audio capture is disabled. The app requests only the permissions needed for camera streaming.</li>
           <li>Diagnostics (connection state, ICE path, bitrate, error messages) stay on your phone unless you choose to share the exported log.</li>
         </ul>
 
         <h2>3. Information we collect</h2>
-        <table>
+        <div class="table-scroll"><table>
           <thead>
             <tr><th>Category</th><th>Examples</th><th>Why</th></tr>
           </thead>
           <tbody>
             <tr>
               <td>Account</td>
-              <td>Email address, password hash, account ID, email-verification and session state. If you use Google sign-in, Google returns your email address and basic profile identifier.</td>
+              <td>Email address, password hash, account ID, email-verification and session state. If you use Google sign-in, Google returns your email address, basic profile identifier and, where provided, display name.</td>
               <td>Create and secure your account, sign you in, send verification and password-reset emails.</td>
             </tr>
             <tr>
@@ -127,7 +75,7 @@
               <td>Answer your request and troubleshoot the issue.</td>
             </tr>
           </tbody>
-        </table>
+        </table></div>
         <p>
           We do not use advertising SDKs, sell personal information, or use your
           data for cross-app behavioural advertising.
@@ -137,27 +85,28 @@
         <p>We use the following processors to run FarView:</p>
         <ul>
           <li><strong>Supabase</strong> — authentication and PostgreSQL database (account, home, device and pairing records).</li>
-          <li><strong>Cloudflare</strong> — Workers signaling, Durable Objects, logging and, where configured, TURN relay.</li>
+          <li><strong>Cloudflare</strong> — Workers signaling, Durable Objects, logging and service delivery.</li>
           <li><strong>TURN provider</strong> — relays encrypted media when a direct peer-to-peer path fails. The relay can see connection metadata (IP addresses, ports, timing and volume) but not the decrypted video.</li>
           <li><strong>Google</strong> — only if you choose “Continue with Google”, to authenticate your Google account.</li>
         </ul>
         <p>
-          These providers process data on our behalf under their own security and
-          data-processing terms. Some providers may process data outside your
-          country; they use contractual safeguards for international transfers.
+          These providers process data to deliver the service. Data may be processed outside your country. Their applicable privacy and data-processing terms describe their handling of that data.
         </p>
 
-        <h2>5. Retention</h2>
+        <h2>5. Website hosting and fonts</h2>
+        <p>This website is hosted on GitHub Pages. GitHub may process visitor IP addresses and request metadata to deliver and secure the website. Fonts and images are hosted with the site; we do not use third-party analytics, advertising cookies or embedded tracking on these pages. See <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub’s privacy statement</a>.</p>
+
+        <h2>6. Retention</h2>
         <ul>
           <li><strong>Account and device data:</strong> kept while your account exists.</li>
           <li><strong>Pairing sessions:</strong> expire after 5 minutes and are cleaned up later by routine maintenance.</li>
           <li><strong>Rate-limit counters:</strong> short fixed windows (typically 10 minutes to 1 hour).</li>
-          <li><strong>Server and provider logs:</strong> retained for the period configured with each provider (normally days to a few weeks), then deleted or aggregated.</li>
-          <li><strong>Backups:</strong> deleted account data may remain in encrypted backups for a limited period (up to 30 days) before backup rotation.</li>
+          <li><strong>Server and provider logs:</strong> kept for security, abuse prevention and troubleshooting, subject to the retention configured with the relevant provider. Contact us for information about current retention settings.</li>
+          <li><strong>Backups:</strong> deleted account data may remain in provider backups until those backups expire according to the provider’s retention schedule. Backups are not used to restore a deleted account to active service.</li>
           <li><strong>Support messages:</strong> kept only as long as needed to resolve the request and meet legal obligations.</li>
         </ul>
 
-        <h2>6. Account deletion</h2>
+        <h2>7. Account deletion</h2>
         <p>
           You can delete your account inside the app
           (<strong>Settings → Account → Delete account</strong>) or from the
@@ -174,7 +123,7 @@
           the account.
         </p>
 
-        <h2>7. Security</h2>
+        <h2>8. Security</h2>
         <p>
           We use HTTPS/WSS for production traffic, short-lived access tokens,
           hashed camera and pairing secrets, row-level security in the database,
@@ -182,33 +131,33 @@
           perfectly secure; protect your phone, account password and email.
         </p>
 
-        <h2>8. Children</h2>
+        <h2>9. Children</h2>
         <p>
           FarView is not directed to children under 13 (or the minimum age in
           your country). Do not create an account or pair a camera if you are
           below that age.
         </p>
 
-        <h2>9. Your choices and rights</h2>
+        <h2>10. Your choices and rights</h2>
         <p>
           Depending on where you live, you may have rights to access, correct,
           export or delete personal information, or to object to certain
           processing. Use the in-app account screen or the
           <a href="./delete-account.html">deletion page</a>, or email
-          <a href="mailto:support@farview.app">support@farview.app</a>. You can
+          <a href="mailto:zirosas@gmail.com">zirosas@gmail.com</a>. You can
           also withdraw consent for optional features (such as Google sign-in)
           by not using them.
         </p>
 
-        <h2>10. Changes to this policy</h2>
+        <h2>11. Changes to this policy</h2>
         <p>
           We may update this policy when the app or legal requirements change.
           The effective date above will change, and material changes will be
-          communicated in the app or on this page before they take effect.
+          communicated in the app or on this page when appropriate.
         </p>
 
         <footer>
-          FarView · <a href="mailto:support@farview.app">support@farview.app</a>
+          <a href="./">FarView</a> · <a href="./support.html">Support</a> · <a href="mailto:zirosas@gmail.com">zirosas@gmail.com</a>
         </footer>
       </div>
     </main>

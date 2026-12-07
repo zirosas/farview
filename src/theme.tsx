@@ -20,11 +20,11 @@ export const monoFont = Platform.select({
 // ---------------------------------------------------------------------------
 
 export const brand = {
-  primary: '#00D2C4',
-  secondary: '#10B981',
-  lightBackground: '#F5F7FA',
+  primary: '#327D70',
+  secondary: '#327D70',
+  lightBackground: '#F5F7F4',
   tertiary: '#F97316',
-  neutral: '#12151C',
+  neutral: '#142D2B',
 } as const;
 
 export type AppearancePreference = 'system' | 'light' | 'dark';
@@ -65,16 +65,16 @@ export interface Palette {
 
 export const darkPalette: Palette = {
   dark: true,
-  bg: '#0D1017',
-  bgElevated: '#12151C',
-  panel: '#161B24',
-  panelAlt: '#10141B',
-  border: '#232C3A',
-  borderStrong: '#33415A',
-  text: '#EAF1F7',
-  textMuted: '#93A7BC',
-  textFaint: '#5F7590',
-  primary: brand.primary,
+  bg: '#102321',
+  bgElevated: '#142D2B',
+  panel: '#193632',
+  panelAlt: '#132C28',
+  border: '#2B4C44',
+  borderStrong: '#4C6D62',
+  text: '#F5F7F4',
+  textMuted: '#BCD0C5',
+  textFaint: '#8EADA0',
+  primary: '#BCE2D4',
   primarySoft: '#0E3B38',
   onPrimary: '#062B28',
   secondary: brand.secondary,
@@ -98,15 +98,15 @@ export const lightPalette: Palette = {
   bg: brand.lightBackground,
   bgElevated: '#FFFFFF',
   panel: '#FFFFFF',
-  panelAlt: '#EEF2F7',
-  border: '#DFE6EE',
-  borderStrong: '#C3CEDB',
+  panelAlt: '#EDF2EC',
+  border: '#DCE5E0',
+  borderStrong: '#B7C9BD',
   text: brand.neutral,
-  textMuted: '#5B6B7E',
-  textFaint: '#8C9AAC',
+  textMuted: '#52635F',
+  textFaint: '#66786E',
   primary: brand.primary,
-  primarySoft: '#D6F7F4',
-  onPrimary: '#073734',
+  primarySoft: '#E3EFE8',
+  onPrimary: '#FFFFFF',
   secondary: brand.secondary,
   secondarySoft: '#DCF5E9',
   tertiary: brand.tertiary,
@@ -206,10 +206,9 @@ export function ThemeProvider({
   children: React.ReactNode;
 }) {
   const systemScheme = useColorScheme();
-  // FarView defaults to the signature dark look (see docs/demo.jpeg); the
-  // user can switch to Light or follow the system in Settings → Appearance.
+  // The release brand defaults to a light surface; saved appearance choices persist.
   const [preference, setPreferenceState] =
-    useState<AppearancePreference>('dark');
+    useState<AppearancePreference>('light');
 
   useEffect(() => {
     AsyncStorage.getItem(AppearanceStorageKey)
@@ -219,7 +218,7 @@ export function ThemeProvider({
         }
       })
       .catch(() => {
-        // No override stored: keep the dark default.
+        // No override stored: keep the light default.
       });
   }, []);
 

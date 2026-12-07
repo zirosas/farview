@@ -105,4 +105,4 @@ export const ACCOUNT_DELETION_URL =
   'https://zirosas.github.io/farview/delete-account.html';
 
 export const SUPPORT_EMAIL =
-  process.env.EXPO_PUBLIC_SUPPORT_EMAIL?.trim() || 'support@farview.app';
+  process.env.EXPO_PUBLIC_SUPPORT_EMAIL?.trim() || 'zirosas@gmail.com';
