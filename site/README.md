@@ -8,9 +8,11 @@ English-only release website, maintained in the same repository as the app:
 - `delete-data.html`: partial data deletion instructions and email request path without closing the account.
 - `delete-account.html` + `delete-account.js`: authenticated account deletion.
 - `site.json`: public identity, canonical URL and optional Google Play test link.
-- `runtime-config.json`: **public** Supabase anon/publishable key and service URLs.
-  These are browser-visible values already distributed with the app. Never put
-  a service-role key, TURN shared secret, upload key or password here.
+- `runtime-config.example.json`: template for `runtime-config.json`, which is
+  **not committed** (see `.gitignore`). Copy the example, fill in the **public**
+  Supabase anon/publishable key and service URLs, then build with
+  `FARVIEW_*` / `EXPO_PUBLIC_*` environment variables (GitHub Pages CI does this).
+  Never put a service-role key, TURN shared secret, upload key or password here.
 - `assets/`: approved brand SVGs, PNGs, self-hosted fonts and font licenses.
 
 ## Build and check

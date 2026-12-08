@@ -23,6 +23,7 @@ server/.wrangler/
 keystore.properties
 android/keystore.properties
 site/config.js
+site/runtime-config.json
 
 # builds
 *.apk

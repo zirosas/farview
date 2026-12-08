@@ -1,0 +1,5 @@
+{
+  "supabaseUrl": "https://<project-ref>.supabase.co",
+  "supabaseAnonKey": "<anon-or-publishable-key>",
+  "signalingUrl": "https://<signaling-worker>.example.dev"
+}

@@ -5,7 +5,13 @@ import process from 'node:process';
 
 const root = path.resolve(import.meta.dirname, '..');
 const publicSite = JSON.parse(fs.readFileSync(path.join(root, 'site/site.json'), 'utf8'));
-const runtime = JSON.parse(fs.readFileSync(path.join(root, 'site/runtime-config.json'), 'utf8'));
+const runtimeConfigPath = path.join(root, 'site/runtime-config.json');
+// runtime-config.json holds local/public runtime values and is intentionally
+// NOT committed (see .gitignore). Values are provided via FARVIEW_* / EXPO_PUBLIC_*
+// environment variables instead. Read it only if it exists locally.
+const runtime = fs.existsSync(runtimeConfigPath)
+  ? JSON.parse(fs.readFileSync(runtimeConfigPath, 'utf8'))
+  : {};
 
 function readEnvFile(file) {
   if (!fs.existsSync(file)) return {};
