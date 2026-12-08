@@ -6,6 +6,48 @@ short-lived coturn REST credentials.
 
 ## 1. How credentials work
 
+FarView supports two issuance backends:
+
+1. **Cloudflare Realtime TURN** (recommended when you do not run coturn):
+   the Worker calls Cloudflare's credential API with a server-only TURN key.
+2. **coturn** with `use-auth-secret`: the Worker signs credentials locally.
+
+The app never ships a long-lived TURN password. Instead, an authenticated
+client asks the Worker for short-lived credentials.
+
+### Cloudflare Realtime TURN
+
+Create a TURN key in the Cloudflare dashboard (Realtime > TURN Server) or with
+`npx cf realtime turn keys create --name production`. Save the key id and
+secret, then store them on the Worker:
+
+```bash
+cd server
+npx wrangler secret put TURN_KEY_ID
+npx wrangler secret put TURN_KEY_API_TOKEN
+npx wrangler deploy
+```
+
+`TURN_API_TOKEN` is accepted as an alias for `TURN_KEY_API_TOKEN`.
+
+When both are set, the Worker calls
+`POST https://rtc.live.cloudflare.com/v1/turn/keys/<key>/credentials/generate-ice-servers`
+and returns only the credentialed TURN entry (STUN-only and port 53 URLs are
+dropped). `TURN_URLS` / `TURN_SHARED_SECRET` are then ignored. No client-side
+changes are needed: the app already requests `/turn-credentials` on every
+session rebuild.
+
+Verify:
+
+```bash
+curl -i https://<worker>/turn-credentials
+# 401/503 without a valid token; with a signed-in token:
+# {"iceServers":[{"urls":["turn:turn.cloudflare.com:3478?transport=udp", ...],
+#                 "username":"...","credential":"..."}],"expiresAt":...}
+```
+
+### coturn
+
 `server/src/turn.ts` implements the coturn `use-auth-secret` scheme:
 
 ```text

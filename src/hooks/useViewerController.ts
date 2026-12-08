@@ -43,6 +43,7 @@ export function useViewerController(
   const lastRestartRequestRef = useRef(0);
   const joinedOnceRef = useRef(false);
   const cameraPeerIdRef = useRef<string | null>(null);
+  const phaseRef = useRef<SessionPhase>('idle');
   const connectAttemptRef = useRef(0);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -88,6 +89,7 @@ export function useViewerController(
     setActiveCameraId(null);
     setSignaling('closed');
     setSignalingDetail(reason);
+    phaseRef.current = 'idle';
     setPhase('idle');
     setPhaseDetail(reason);
     joinedOnceRef.current = false;
@@ -127,6 +129,7 @@ export function useViewerController(
         setConnectionTimeMs(null);
         setConnectedAt(null);
         setCameraOnline(false);
+        phaseRef.current = 'idle';
         setPhase('idle');
         setPhaseDetail(undefined);
         log('info', `Connecting to camera ${target}`);
@@ -142,6 +145,14 @@ export function useViewerController(
 
           const session = new ViewerSession({
             ice,
+            resolveIce: async () => {
+              const fresh = await resolveIceConfig(
+                settingsRef.current,
+                () => getTokenRef.current(),
+              );
+              if (fresh.warning) log('warn', fresh.warning);
+              return fresh.ice;
+            },
             sendSignal: (data) => {
               const client = clientRef.current;
               const peerId = cameraPeerIdRef.current ?? target;
@@ -151,6 +162,7 @@ export function useViewerController(
             onRemoteStream: setRemoteStream,
             onPeerConnection: setPc,
             onPhase: (nextPhase, detail) => {
+              phaseRef.current = nextPhase;
               setPhase(nextPhase);
               setPhaseDetail(detail);
               if (nextPhase === 'failed') {
@@ -191,13 +203,17 @@ export function useViewerController(
                     `Joined room ${message.cameraId} (camera ${message.peerOnline ? 'online' : 'offline'})`,
                   );
                   if (reconnected && message.peerOnline) {
-                    // The signaling socket reconnected but the old peer
-                    // connection may be dead. Ask the camera for a fresh offer.
-                    log(
-                      'info',
-                      'Signaling reconnected; requesting a fresh stream',
-                    );
-                    clientRef.current?.send({ type: 'request-stream' });
+                    // A signaling socket reconnect does not necessarily break
+                    // the media path: only ask for a fresh offer when the
+                    // session is not currently live, otherwise we would
+                    // interrupt a healthy stream and show Connecting again.
+                    if (phaseRef.current !== 'live') {
+                      log(
+                        'info',
+                        'Signaling reconnected; requesting a fresh stream',
+                      );
+                      clientRef.current?.send({ type: 'request-stream' });
+                    }
                   }
                   break;
                 }
@@ -238,6 +254,7 @@ export function useViewerController(
           const detail =
             error instanceof Error ? error.message : 'Unknown error';
           log('error', `Could not connect to camera ${target}: ${detail}`);
+          phaseRef.current = 'failed';
           setPhase('failed');
           setPhaseDetail(detail);
         }

@@ -36,11 +36,16 @@ npx wrangler secret put SUPABASE_URL
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 npx wrangler secret put SUPABASE_ANON_KEY
 # optional: SUPABASE_JWT_SECRET, PAIRING_SECRET
-npx wrangler secret put TURN_SHARED_SECRET
+# TURN: prefer Cloudflare Realtime (see docs/TURN.md)
+npx wrangler secret put TURN_KEY_ID
+npx wrangler secret put TURN_KEY_API_TOKEN
+# TURN_API_TOKEN is accepted as an alias for TURN_KEY_API_TOKEN.
+# ...or self-hosted coturn instead:
+# npx wrangler secret put TURN_SHARED_SECRET
 npx wrangler deploy
 ```
 
-- [ ] `TURN_URLS` and `TURN_TTL_SECONDS` are set in `wrangler.jsonc`.
+- [ ] `TURN_TTL_SECONDS` is set in `wrangler.jsonc` (coturn also needs `TURN_URLS`).
 - [ ] `SESSION_MAX_MS` and `HEARTBEAT_TIMEOUT_MS` match the product decision.
 - [ ] A signed-in test user gets `200` from `/turn-credentials`.
 - [ ] An unauthenticated request gets `401`.

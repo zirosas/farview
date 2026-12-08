@@ -35,6 +35,19 @@ export interface TurnCredentials {
   expiresAt: number;
 }
 
+const CLOUDFLARE_TURN_ENDPOINT =
+  'https://rtc.live.cloudflare.com/v1/turn/keys';
+
+interface CloudflareIceServer {
+  urls?: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+interface CloudflareTurnResponse {
+  iceServers?: CloudflareIceServer | CloudflareIceServer[];
+}
+
 export function parseTurnUrls(value: string | undefined): string[] {
   return (value ?? '')
     .split(',')
@@ -96,6 +109,95 @@ export async function buildTurnCredentials(
   };
 }
 
+/**
+ * Pick the relay entry out of a Cloudflare TURN response.
+ *
+ * `generate-ice-servers` returns an array that mixes a STUN-only entry with a
+ * credentialed TURN entry. The app expects a single credentialed entry, so
+ * drop STUN-only entries and port 53 (blocked by browsers/mobile WebRTC).
+ */
+export function pickCloudflareTurnServer(
+  body: CloudflareTurnResponse,
+): { urls: string[]; username: string; credential: string } | null {
+  const servers = Array.isArray(body.iceServers)
+    ? body.iceServers
+    : body.iceServers
+      ? [body.iceServers]
+      : [];
+
+  for (const server of servers) {
+    if (!server?.username || !server?.credential) continue;
+    const raw = Array.isArray(server.urls)
+      ? server.urls
+      : typeof server.urls === 'string'
+        ? [server.urls]
+        : [];
+    const urls = raw
+      .map((url) => url.trim())
+      .filter((url) => /^turns?:/i.test(url))
+      .filter((url) => !/:53(?:\?|$)/.test(url));
+    if (urls.length > 0) {
+      return { urls, username: server.username, credential: server.credential };
+    }
+  }
+  return null;
+}
+
+/**
+ * Ask Cloudflare Realtime for short-lived TURN credentials.
+ *
+ * The TURN key stays on the Worker; clients only ever receive credentials
+ * that expire after `ttlSeconds`.
+ */
+export async function generateCloudflareTurn(
+  fetchImpl: typeof fetch,
+  keyId: string,
+  apiToken: string,
+  ttlSeconds: number,
+  now = Date.now(),
+): Promise<TurnCredentials> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  let response: Response;
+  try {
+    response = await fetchImpl(
+      `${CLOUDFLARE_TURN_ENDPOINT}/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ ttl: ttlSeconds }),
+        signal: controller.signal,
+      },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    throw new Error(`TURN credential request failed (HTTP ${response.status})`);
+  }
+
+  const server = pickCloudflareTurnServer(
+    (await response.json()) as CloudflareTurnResponse,
+  );
+  if (!server) {
+    throw new Error('TURN credentials response was incomplete');
+  }
+
+  return { ...server, expiresAt: now + ttlSeconds * 1000 };
+}
+
+function cloudflareToken(env: Env): string | undefined {
+  return env.TURN_KEY_API_TOKEN ?? env.TURN_API_TOKEN;
+}
+
+function cloudflareConfigured(env: Env): boolean {
+  return Boolean(env.TURN_KEY_ID && cloudflareToken(env));
+}
+
 function json(
   value: unknown,
   status: number,
@@ -147,7 +249,8 @@ export async function handleTurnRoute(
   }
 
   const urls = parseTurnUrls(env.TURN_URLS);
-  if (!env.TURN_SHARED_SECRET || urls.length === 0) {
+  const useCloudflare = cloudflareConfigured(env);
+  if (!useCloudflare && (!env.TURN_SHARED_SECRET || urls.length === 0)) {
     return json(
       { error: 'turn-unavailable', code: 'turn-unavailable' },
       503,
@@ -163,11 +266,19 @@ export async function handleTurnRoute(
   }
 
   try {
-    const credentials = await buildTurnCredentials(
-      env.TURN_SHARED_SECRET,
-      urls,
-      turnTtlSeconds(env),
-    );
+    const ttl = turnTtlSeconds(env);
+    const credentials = useCloudflare
+      ? await generateCloudflareTurn(
+          fetch,
+          env.TURN_KEY_ID!,
+          cloudflareToken(env)!,
+          ttl,
+        )
+      : await buildTurnCredentials(
+          env.TURN_SHARED_SECRET!,
+          urls,
+          ttl,
+        );
     return json(
       {
         iceServers: [

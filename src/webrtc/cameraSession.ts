@@ -11,6 +11,11 @@ import type { IceConfig } from './ice';
 
 export interface CameraSessionOptions {
   ice: IceConfig;
+  /**
+   * Optional provider for fresh ICE/TURN credentials. Called whenever the
+   * session is rebuilt so credential expiry cannot break a long-lived camera.
+   */
+  resolveIce?: () => Promise<IceConfig>;
   video?: {
     width: number;
     height: number;
@@ -44,8 +49,13 @@ export class CameraSession {
   private disposed = false;
   private remoteDescriptionSet = false;
   private pendingIce: IceCandidatePayload[] = [];
+  private localIce: IceCandidatePayload[] = [];
+  private offerSent = false;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private failureTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartAttempt = 0;
+  private ice: IceConfig;
   private startedAt = 0;
   private phase: SessionPhase = 'idle';
 
@@ -53,6 +63,7 @@ export class CameraSession {
     this.viewerId = viewerId;
     this.options = options;
     this.video = options.video ?? VIDEO;
+    this.ice = options.ice;
   }
 
   async start(): Promise<void> {
@@ -96,7 +107,20 @@ export class CameraSession {
     this.startedAt = Date.now();
     this.remoteDescriptionSet = false;
     this.pendingIce = [];
+    this.localIce = [];
+    this.offerSent = false;
     this.setPhase('acquiring');
+
+    if (this.options.resolveIce) {
+      try {
+        const next = await this.options.resolveIce();
+        if (generation !== this.generation || this.disposed) return;
+        this.ice = next;
+      } catch (error) {
+        if (generation !== this.generation || this.disposed) return;
+        this.options.log('warn', `ICE refresh failed: ${describe(error)}`);
+      }
+    }
 
     this.options.log(
       'info',
@@ -147,8 +171,8 @@ export class CameraSession {
     let pc: RTCPeerConnection;
     try {
       pc = new RTCPeerConnection({
-        iceServers: this.options.ice.iceServers,
-        iceTransportPolicy: this.options.ice.iceTransportPolicy,
+        iceServers: this.ice.iceServers,
+        iceTransportPolicy: this.ice.iceTransportPolicy,
         bundlePolicy: 'max-bundle',
         rtcpMuxPolicy: 'require',
       });
@@ -181,7 +205,11 @@ export class CameraSession {
       if (generation !== this.generation || this.disposed) return;
       await pc.setLocalDescription(offer);
       if (generation !== this.generation || this.disposed) return;
+      // Send the offer before its ICE candidates so the viewer never applies
+      // a new candidate to the previous PeerConnection during a restart.
       this.options.sendSignal({ kind: 'offer', sdp: offer.sdp ?? '' });
+      this.offerSent = true;
+      this.flushLocalIce();
       this.setPhase('connecting', 'offer sent');
       this.options.log('info', 'SDP offer sent');
     } catch (error) {
@@ -204,14 +232,17 @@ export class CameraSession {
         }
       ).candidate;
       if (!candidate) return;
-      this.options.sendSignal({
-        kind: 'ice',
-        candidate: {
-          candidate: candidate.candidate,
-          sdpMid: candidate.sdpMid ?? null,
-          sdpMLineIndex: candidate.sdpMLineIndex ?? null,
-        },
-      });
+      const payload: IceCandidatePayload = {
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid ?? null,
+        sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+      };
+      // Hold candidates until the offer has been sent.
+      if (!this.offerSent) {
+        this.localIce.push(payload);
+        return;
+      }
+      this.sendIce(payload);
     };
 
     pc.onconnectionstatechange = () => {
@@ -224,15 +255,17 @@ export class CameraSession {
 
       if (state === 'connected') {
         this.clearDisconnectTimer();
+        this.clearFailureTimer();
+        this.restartAttempt = 0;
         const elapsed = this.startedAt > 0 ? Date.now() - this.startedAt : 0;
         this.options.onConnected(elapsed);
         this.setPhase('live');
       } else if (state === 'connecting') {
-        this.setPhase('connecting');
+        if (this.phase !== 'live') this.setPhase('connecting');
       } else if (state === 'disconnected') {
         this.armDisconnectCheck(pc);
       } else if (state === 'failed') {
-        this.scheduleRestart('connection failed');
+        this.armFailureCheck(pc, 'connection failed');
       }
     };
 
@@ -241,9 +274,21 @@ export class CameraSession {
       const state = pc.iceConnectionState;
       this.options.log('debug', `ICE connection: ${state}`);
       if (state === 'failed') {
-        this.scheduleRestart('ICE failed');
+        this.armFailureCheck(pc, 'ICE failed');
+      } else if (state === 'connected' || state === 'completed') {
+        this.clearFailureTimer();
       }
     };
+  }
+
+  private sendIce(candidate: IceCandidatePayload): void {
+    this.options.sendSignal({ kind: 'ice', candidate });
+  }
+
+  private flushLocalIce(): void {
+    const queued = this.localIce;
+    this.localIce = [];
+    for (const candidate of queued) this.sendIce(candidate);
   }
 
   private async handleAnswer(sdp: string): Promise<void> {
@@ -352,6 +397,22 @@ export class CameraSession {
     }, TIMING.iceDisconnectGraceMs);
   }
 
+  /**
+   * ICE can report 'failed' transiently while a relay candidate is still
+   * being checked (common on cellular). Wait a short grace period before
+   * rebuilding the session, otherwise a brief blip turns into a restart
+   * loop where the viewer keeps falling back to Connecting.
+   */
+  private armFailureCheck(pc: RTCPeerConnection, reason: string): void {
+    if (this.failureTimer || this.disposed) return;
+    this.failureTimer = setTimeout(() => {
+      this.failureTimer = null;
+      if (this.pc !== pc || this.disposed) return;
+      if (isHealthy(pc)) return;
+      this.scheduleRestart(reason);
+    }, TIMING.iceFailureGraceMs);
+  }
+
   private scheduleRestart(reason: string): void {
     if (this.disposed || this.restartTimer) return;
 
@@ -360,15 +421,27 @@ export class CameraSession {
     this.clearTimers();
     this.teardown();
 
+    // Back off after repeated failures so a flapping radio does not rebuild
+    // the camera pipeline every second.
+    const delay = Math.min(
+      TIMING.sessionRestartDelayMs * 2 ** this.restartAttempt,
+      TIMING.sessionRestartMaxDelayMs,
+    );
+    this.restartAttempt += 1;
+
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
       if (!this.disposed) void this.begin();
-    }, TIMING.sessionRestartDelayMs);
+    }, delay);
   }
 
   private teardown(): void {
     this.remoteDescriptionSet = false;
     this.pendingIce = [];
+    this.localIce = [];
+    this.offerSent = false;
+    this.clearDisconnectTimer();
+    this.clearFailureTimer();
 
     if (this.pc) {
       const pc = this.pc;
@@ -397,12 +470,20 @@ export class CameraSession {
       this.restartTimer = null;
     }
     this.clearDisconnectTimer();
+    this.clearFailureTimer();
   }
 
   private clearDisconnectTimer(): void {
     if (this.disconnectTimer) {
       clearTimeout(this.disconnectTimer);
       this.disconnectTimer = null;
+    }
+  }
+
+  private clearFailureTimer(): void {
+    if (this.failureTimer) {
+      clearTimeout(this.failureTimer);
+      this.failureTimer = null;
     }
   }
 
@@ -425,4 +506,18 @@ function stopStream(stream: MediaStream): void {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isHealthy(pc: RTCPeerConnection): boolean {
+  const connection = pc.connectionState;
+  const ice = pc.iceConnectionState;
+  if (connection === 'connected' || ice === 'connected' || ice === 'completed') {
+    return true;
+  }
+  return (
+    connection !== 'failed' &&
+    connection !== 'disconnected' &&
+    ice !== 'failed' &&
+    ice !== 'disconnected'
+  );
 }

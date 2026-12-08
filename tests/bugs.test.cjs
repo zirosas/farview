@@ -122,7 +122,7 @@ test('viewer keeps ICE received before the SDP offer', async () => {
   }
   const { ViewerSession } = load('src/webrtc/viewerSession.ts', {
     'react-native-webrtc': { RTCPeerConnection: Peer, MediaStream: class {} },
-    '../config': { TIMING: { iceDisconnectGraceMs: 8000 } },
+    '../config': { TIMING: { iceDisconnectGraceMs: 8000, iceFailureGraceMs: 50 } },
   });
   const session = new ViewerSession({
     ice: { iceServers: [], iceTransportPolicy: 'all' },
@@ -240,4 +240,253 @@ test('live screen never shows a stale stream from another camera', () => {
   const texts = nodes(disconnected, (node) => node.type === 'Text')
     .map((node) => node.props.children).flat(Infinity);
   assert.ok(texts.includes('Connecting'), 'no explanation shown while waiting for video');
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function viewerPeerClass(onCreate) {
+  return class Peer {
+    constructor(config) {
+      this.config = config;
+      this.candidates = [];
+      this.connectionState = 'new';
+      this.iceConnectionState = 'new';
+      onCreate(this);
+    }
+    async setRemoteDescription() {}
+    async addIceCandidate(candidate) { this.candidates.push(candidate); }
+    async createAnswer() { return { sdp: 'answer' }; }
+    async setLocalDescription() {
+      this.connectionState = 'connected';
+      this.iceConnectionState = 'connected';
+    }
+    close() {}
+  };
+}
+
+function viewerHarness(options = {}) {
+  const peers = [];
+  const phases = [];
+  const sent = [];
+  const Peer = viewerPeerClass((peer) => peers.push(peer));
+  const { ViewerSession } = load('src/webrtc/viewerSession.ts', {
+    'react-native-webrtc': { RTCPeerConnection: Peer, MediaStream: class {} },
+    '../config': { TIMING: { iceDisconnectGraceMs: 8000, iceFailureGraceMs: 30 } },
+  });
+  const session = new ViewerSession({
+    ice: {
+      iceServers: [{ urls: 'turn:old.example', username: 'old', credential: 'old' }],
+      iceTransportPolicy: 'all',
+    },
+    resolveIce: options.resolveIce,
+    sendSignal: (data) => sent.push(data),
+    onRemoteStream() {},
+    onPeerConnection() {},
+    onPhase: (phase) => phases.push(phase),
+    onConnected() {},
+    log() {},
+  });
+  return { session, peers, phases, sent };
+}
+
+test('viewer refreshes TURN credentials for every new camera offer', async () => {
+  let refreshes = 0;
+  const { session, peers, sent } = viewerHarness({
+    resolveIce: async () => {
+      refreshes += 1;
+      return {
+        iceServers: [
+          { urls: `turn:new-${refreshes}.example`, username: 'u', credential: 'c' },
+        ],
+        iceTransportPolicy: 'all',
+      };
+    },
+  });
+
+  session.handleSignal({ kind: 'offer', sdp: 'offer-1' });
+  await sleep(0);
+  session.handleSignal({ kind: 'offer', sdp: 'offer-2' });
+  await sleep(0);
+
+  assert.equal(refreshes, 2, 'ICE was not re-resolved on the new offer');
+  assert.equal(peers.length, 2);
+  assert.equal(peers[0].config.iceServers[0].urls, 'turn:new-1.example');
+  assert.equal(
+    peers[1].config.iceServers[0].urls,
+    'turn:new-2.example',
+    'the rebuilt PeerConnection reused stale ICE credentials',
+  );
+  assert.equal(sent.filter((item) => item.kind === 'answer').length, 2);
+});
+
+test('viewer keeps working when ICE refresh fails', async () => {
+  const { session, peers, sent } = viewerHarness({
+    resolveIce: async () => {
+      throw new Error('TURN unavailable');
+    },
+  });
+
+  session.handleSignal({ kind: 'offer', sdp: 'offer-1' });
+  await sleep(0);
+
+  assert.equal(peers.length, 1);
+  assert.equal(peers[0].config.iceServers[0].urls, 'turn:old.example');
+  assert.equal(sent.filter((item) => item.kind === 'answer').length, 1);
+});
+
+test('viewer waits out a transient ICE failure instead of failing the session', async () => {
+  const { session, peers, phases } = viewerHarness();
+
+  session.handleSignal({ kind: 'offer', sdp: 'offer-1' });
+  await sleep(0);
+  const peer = peers[0];
+
+  peer.connectionState = 'failed';
+  peer.iceConnectionState = 'failed';
+  peer.oniceconnectionstatechange();
+  await sleep(10);
+  assert.ok(!phases.includes('failed'), 'transient ICE failure failed immediately');
+
+  peer.connectionState = 'connected';
+  peer.iceConnectionState = 'connected';
+  peer.oniceconnectionstatechange();
+  await sleep(40);
+  assert.ok(!phases.includes('failed'), 'recovered ICE failure still failed the session');
+});
+
+test('viewer reports a sustained ICE failure after the grace period', async () => {
+  const { session, peers, phases } = viewerHarness();
+
+  session.handleSignal({ kind: 'offer', sdp: 'offer-1' });
+  await sleep(0);
+  const peer = peers[0];
+
+  peer.connectionState = 'failed';
+  peer.iceConnectionState = 'failed';
+  peer.oniceconnectionstatechange();
+  await sleep(50);
+
+  assert.ok(phases.includes('failed'), 'sustained ICE failure was never surfaced');
+});
+
+test('camera rides out a transient ICE failure before restarting', async () => {
+  const peers = [];
+  const phases = [];
+  const track = { kind: 'video', getSettings: () => ({}), stop() {} };
+  class Stream {
+    getTracks() { return [track]; }
+    getVideoTracks() { return [track]; }
+  }
+  class Peer {
+    constructor(config) {
+      this.config = config;
+      this.connectionState = 'new';
+      this.iceConnectionState = 'new';
+      peers.push(this);
+    }
+    addTrack() {}
+    getSenders() { return []; }
+    async createOffer() { return { sdp: 'offer' }; }
+    async setLocalDescription() {}
+    async addIceCandidate() {}
+    close() {}
+  }
+  const { CameraSession } = load('src/webrtc/cameraSession.ts', {
+    'react-native-webrtc': {
+      mediaDevices: { getUserMedia: async () => new Stream() },
+      RTCPeerConnection: Peer,
+    },
+    '../config': {
+      TIMING: {
+        iceDisconnectGraceMs: 8000,
+        iceFailureGraceMs: 30,
+        sessionRestartDelayMs: 10,
+        sessionRestartMaxDelayMs: 20,
+      },
+      VIDEO: { width: 640, height: 480, frameRate: 15, maxBitrate: 500_000 },
+    },
+  });
+  const session = new CameraSession('view-1', {
+    ice: { iceServers: [], iceTransportPolicy: 'all' },
+    sendSignal() {},
+    onLocalStream() {},
+    onPeerConnection() {},
+    onPhase: (phase) => phases.push(phase),
+    onConnected() {},
+    log() {},
+  });
+
+  await session.start();
+  const peer = peers[0];
+  peer.connectionState = 'failed';
+  peer.iceConnectionState = 'failed';
+  peer.oniceconnectionstatechange();
+  await sleep(10);
+  assert.ok(!phases.includes('reconnecting'), 'transient ICE failure restarted immediately');
+
+  peer.connectionState = 'connected';
+  peer.iceConnectionState = 'connected';
+  peer.oniceconnectionstatechange();
+  await sleep(40);
+  assert.ok(!phases.includes('reconnecting'), 'recovered failure still restarted the camera');
+  assert.equal(peers.length, 1);
+});
+
+test('camera restarts after a sustained ICE failure', async () => {
+  const peers = [];
+  const phases = [];
+  const track = { kind: 'video', getSettings: () => ({}), stop() {} };
+  class Stream {
+    getTracks() { return [track]; }
+    getVideoTracks() { return [track]; }
+  }
+  class Peer {
+    constructor(config) {
+      this.config = config;
+      this.connectionState = 'new';
+      this.iceConnectionState = 'new';
+      peers.push(this);
+    }
+    addTrack() {}
+    getSenders() { return []; }
+    async createOffer() { return { sdp: 'offer' }; }
+    async setLocalDescription() {}
+    async addIceCandidate() {}
+    close() {}
+  }
+  const { CameraSession } = load('src/webrtc/cameraSession.ts', {
+    'react-native-webrtc': {
+      mediaDevices: { getUserMedia: async () => new Stream() },
+      RTCPeerConnection: Peer,
+    },
+    '../config': {
+      TIMING: {
+        iceDisconnectGraceMs: 8000,
+        iceFailureGraceMs: 30,
+        sessionRestartDelayMs: 10,
+        sessionRestartMaxDelayMs: 20,
+      },
+      VIDEO: { width: 640, height: 480, frameRate: 15, maxBitrate: 500_000 },
+    },
+  });
+  const session = new CameraSession('view-1', {
+    ice: { iceServers: [], iceTransportPolicy: 'all' },
+    sendSignal() {},
+    onLocalStream() {},
+    onPeerConnection() {},
+    onPhase: (phase) => phases.push(phase),
+    onConnected() {},
+    log() {},
+  });
+
+  await session.start();
+  const peer = peers[0];
+  peer.connectionState = 'failed';
+  peer.iceConnectionState = 'failed';
+  peer.oniceconnectionstatechange();
+  await sleep(50);
+
+  assert.ok(phases.includes('reconnecting'), 'sustained failure never restarted the camera');
+  await sleep(40);
+  assert.equal(peers.length, 2, 'camera session was not rebuilt after the failure');
 });

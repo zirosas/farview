@@ -11,6 +11,12 @@ import type { IceConfig } from './ice';
 
 export interface ViewerSessionOptions {
   ice: IceConfig;
+  /**
+   * Optional provider for fresh ICE/TURN credentials. It is called before a
+   * PeerConnection is rebuilt so expiring or previously unavailable TURN
+   * credentials do not trap the viewer in a reconnect loop.
+   */
+  resolveIce?: () => Promise<IceConfig>;
   sendSignal: (data: SignalPayload) => void;
   onRemoteStream: (stream: MediaStream | null) => void;
   onPeerConnection: (pc: RTCPeerConnection | null) => void;
@@ -35,12 +41,17 @@ export class ViewerSession {
   private disposed = false;
   private remoteDescriptionSet = false;
   private pendingIce: IceCandidatePayload[] = [];
+  private localIce: IceCandidatePayload[] = [];
+  private answerSent = false;
   private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private failureTimer: ReturnType<typeof setTimeout> | null = null;
+  private ice: IceConfig;
   private startedAt = 0;
   private phase: SessionPhase = 'idle';
 
   constructor(options: ViewerSessionOptions) {
     this.options = options;
+    this.ice = options.ice;
   }
 
   handleSignal(data: SignalPayload): void {
@@ -69,22 +80,41 @@ export class ViewerSession {
   // -------------------------------------------------------------------------
 
   private async handleOffer(sdp: string): Promise<void> {
-    // ICE can arrive before the offer: the camera starts gathering as soon as
-    // it sets its local description, before it sends the offer over signaling.
+    // ICE can arrive before the offer on a first connection: the camera may
+    // start gathering before its offer reaches us. Keep those candidates.
+    // Once a session already exists, any candidate received before a new
+    // offer belongs to the old generation, so drop it instead of leaking it
+    // into the previous PeerConnection.
     const earlyIce = this.pc ? [] : this.pendingIce;
-    this.teardown();
     const generation = ++this.generation;
+    this.teardown();
     this.remoteDescriptionSet = false;
     this.pendingIce = earlyIce;
+    this.localIce = [];
+    this.answerSent = false;
     this.startedAt = Date.now();
     this.setPhase('connecting', 'offer received');
     this.options.log('info', 'SDP offer received');
 
+    // A rebuilt session may be the first chance to fetch TURN credentials
+    // after they expired (or the Worker finally answered). Until this
+    // resolves, incoming ICE is buffered by handleIce below.
+    if (this.options.resolveIce) {
+      try {
+        const next = await this.options.resolveIce();
+        if (generation !== this.generation || this.disposed) return;
+        this.ice = next;
+      } catch (error) {
+        if (generation !== this.generation || this.disposed) return;
+        this.options.log('warn', `ICE refresh failed: ${describe(error)}`);
+      }
+    }
+
     let pc: RTCPeerConnection;
     try {
       pc = new RTCPeerConnection({
-        iceServers: this.options.ice.iceServers,
-        iceTransportPolicy: this.options.ice.iceTransportPolicy,
+        iceServers: this.ice.iceServers,
+        iceTransportPolicy: this.ice.iceTransportPolicy,
         bundlePolicy: 'max-bundle',
         rtcpMuxPolicy: 'require',
       });
@@ -131,10 +161,15 @@ export class ViewerSession {
       await pc.setLocalDescription(answer);
       if (generation !== this.generation || this.disposed) return;
 
+      // Send the SDP before its ICE candidates. That ordering keeps the
+      // camera from applying our candidates to a stale offer and means a
+      // candidate can never leak into the previous PeerConnection.
       this.options.sendSignal({
         kind: 'answer',
         sdp: answer.sdp ?? '',
       });
+      this.answerSent = true;
+      this.flushLocalIce();
       this.options.log('info', 'SDP answer sent');
     } catch (error) {
       if (generation !== this.generation || this.disposed) return;
@@ -156,14 +191,17 @@ export class ViewerSession {
         }
       ).candidate;
       if (!candidate) return;
-      this.options.sendSignal({
-        kind: 'ice',
-        candidate: {
-          candidate: candidate.candidate,
-          sdpMid: candidate.sdpMid ?? null,
-          sdpMLineIndex: candidate.sdpMLineIndex ?? null,
-        },
-      });
+      const payload: IceCandidatePayload = {
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid ?? null,
+        sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+      };
+      // Hold candidates until the answer has been sent.
+      if (!this.answerSent) {
+        this.localIce.push(payload);
+        return;
+      }
+      this.sendIce(payload);
     };
 
     pc.onconnectionstatechange = () => {
@@ -176,15 +214,18 @@ export class ViewerSession {
 
       if (state === 'connected') {
         this.clearDisconnectTimer();
+        this.clearFailureTimer();
         const elapsed = this.startedAt > 0 ? Date.now() - this.startedAt : 0;
         this.options.onConnected(elapsed);
         this.setPhase('live');
       } else if (state === 'connecting') {
-        this.setPhase('connecting');
+        // A renegotiation can report 'connecting' again; keep showing Live
+        // while media is still flowing.
+        if (this.phase !== 'live') this.setPhase('connecting');
       } else if (state === 'disconnected') {
         this.armDisconnectCheck(pc);
       } else if (state === 'failed') {
-        this.setPhase('failed', 'connection failed');
+        this.armFailureCheck(pc, 'connection failed');
       }
     };
 
@@ -193,9 +234,21 @@ export class ViewerSession {
       const state = pc.iceConnectionState;
       this.options.log('debug', `ICE connection: ${state}`);
       if (state === 'failed') {
-        this.setPhase('failed', 'ICE failed');
+        this.armFailureCheck(pc, 'ICE failed');
+      } else if (state === 'connected' || state === 'completed') {
+        this.clearFailureTimer();
       }
     };
+  }
+
+  private sendIce(candidate: IceCandidatePayload): void {
+    this.options.sendSignal({ kind: 'ice', candidate });
+  }
+
+  private flushLocalIce(): void {
+    const queued = this.localIce;
+    this.localIce = [];
+    for (const candidate of queued) this.sendIce(candidate);
   }
 
   private async handleIce(candidate: IceCandidatePayload): Promise<void> {
@@ -245,9 +298,28 @@ export class ViewerSession {
     }, TIMING.iceDisconnectGraceMs);
   }
 
+  /**
+   * ICE can report 'failed' while a relay candidate is still being checked,
+   * especially after a cellular handover. Wait a short grace period and only
+   * surface the failure if the connection has not recovered.
+   */
+  private armFailureCheck(pc: RTCPeerConnection, reason: string): void {
+    if (this.failureTimer || this.disposed) return;
+    this.failureTimer = setTimeout(() => {
+      this.failureTimer = null;
+      if (this.pc !== pc || this.disposed) return;
+      if (isHealthy(pc)) return;
+      this.setPhase('failed', reason);
+    }, TIMING.iceFailureGraceMs);
+  }
+
   private teardown(): void {
     this.remoteDescriptionSet = false;
     this.pendingIce = [];
+    this.localIce = [];
+    this.answerSent = false;
+    this.clearDisconnectTimer();
+    this.clearFailureTimer();
 
     if (this.pc) {
       const pc = this.pc;
@@ -276,6 +348,13 @@ export class ViewerSession {
     }
   }
 
+  private clearFailureTimer(): void {
+    if (this.failureTimer) {
+      clearTimeout(this.failureTimer);
+      this.failureTimer = null;
+    }
+  }
+
   private setPhase(phase: SessionPhase, detail?: string): void {
     if (this.phase === phase) return;
     this.phase = phase;
@@ -285,4 +364,18 @@ export class ViewerSession {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isHealthy(pc: RTCPeerConnection): boolean {
+  const connection = pc.connectionState;
+  const ice = pc.iceConnectionState;
+  if (connection === 'connected' || ice === 'connected' || ice === 'completed') {
+    return true;
+  }
+  return (
+    connection !== 'failed' &&
+    connection !== 'disconnected' &&
+    ice !== 'failed' &&
+    ice !== 'disconnected'
+  );
 }

@@ -21,6 +21,16 @@ export interface Env {
   TURN_URLS?: string;
   /** coturn `static-auth-secret` used to sign short-lived credentials. */
   TURN_SHARED_SECRET?: string;
+  /**
+   * Cloudflare Realtime TURN key id. When set with TURN_KEY_API_TOKEN, the
+   * Worker asks Cloudflare for short-lived credentials instead of signing
+   * coturn credentials locally.
+   */
+  TURN_KEY_ID?: string;
+  /** Cloudflare TURN key secret. Server-only; never ship it in the app. */
+  TURN_KEY_API_TOKEN?: string;
+  /** Legacy alias for TURN_KEY_API_TOKEN. */
+  TURN_API_TOKEN?: string;
   /** TURN credential lifetime in seconds. Default 600, clamped 60–3600. */
   TURN_TTL_SECONDS?: string;
 }

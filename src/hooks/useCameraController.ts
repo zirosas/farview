@@ -47,6 +47,8 @@ export function useCameraController(
   const sessionRef = useRef<CameraSession | null>(null);
   const authRef = useRef(auth);
   authRef.current = auth;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const [iceConfig, setIceConfig] = useState(() => buildIceConfig(settings));
   const iceRef = useRef(iceConfig);
@@ -105,6 +107,15 @@ export function useCameraController(
 
       const session = new CameraSession(nextViewerId, {
         ice: iceRef.current,
+        resolveIce: async () => {
+          const fresh = await resolveIceConfig(
+            settingsRef.current,
+            () => authRef.current?.getToken() ?? Promise.resolve(null),
+          );
+          if (fresh.warning) log('warn', fresh.warning);
+          iceRef.current = fresh.ice;
+          return fresh.ice;
+        },
         sendSignal: (data) => {
           const client = clientRef.current;
           if (!client) {

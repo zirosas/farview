@@ -11,19 +11,20 @@
     "HEARTBEAT_TIMEOUT_MS": "30000",
     // Maximum lifetime of a viewer session (0 disables the limit).
     "SESSION_MAX_MS": "1800000",
-    // Short-lived TURN credentials handed to authenticated clients. Keep the
-    // shared secret out of this file (`wrangler secret put TURN_SHARED_SECRET`).
-    // TURN_URLS: comma-separated turn:/turns: URLs.
+    // Short-lived TURN credentials handed to authenticated clients.
+    // Preferred: Cloudflare Realtime TURN (secret):
+    //   TURN_KEY_ID
+    //   TURN_KEY_API_TOKEN
+    // Alternative: self-hosted coturn (TURN_URLS + TURN_SHARED_SECRET).
     // TURN_TTL_SECONDS: credential lifetime, default 600 (clamped 60–3600).
-    //   TURN_URLS
-    //   TURN_SHARED_SECRET
-    //   TURN_TTL_SECONDS
     // Secrets (wrangler secret put):
     //   SUPABASE_URL
     //   SUPABASE_SERVICE_ROLE_KEY
     //   SUPABASE_ANON_KEY (optional, token verification fallback)
     //   SUPABASE_JWT_SECRET (optional, HS256 projects)
     //   PAIRING_SECRET (optional, dedicated pairing code HMAC key)
+    //   TURN_KEY_ID / TURN_KEY_API_TOKEN (or TURN_URLS / TURN_SHARED_SECRET)
+    //   TURN_API_TOKEN is accepted as an alias for TURN_KEY_API_TOKEN.
   },
   "durable_objects": {
     "bindings": [

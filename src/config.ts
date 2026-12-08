@@ -40,8 +40,17 @@ export const TIMING = {
   reconnectMaxMs: 10_000,
   /** How long a WebRTC 'disconnected' state may persist before restarting. */
   iceDisconnectGraceMs: 8_000,
+  /**
+   * How long an ICE 'failed' state may persist before we declare the session
+   * failed. Cellular networks can transiently fail checks while a relay
+   * candidate comes up; tearing down immediately turns that into a
+   * connect/disconnect loop.
+   */
+  iceFailureGraceMs: 4_000,
   /** Delay before re-acquiring the camera after a failed session. */
   sessionRestartDelayMs: 1_200,
+  /** Upper bound for the exponential retry backoff after repeated failures. */
+  sessionRestartMaxDelayMs: 15_000,
   /** Refresh TURN credentials well before they expire. */
   turnRefreshMs: 4 * 60_000,
 } as const;
