@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "app.farview.mobile",
-      "versionCode": 2,
+      "versionCode": 3,
       "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

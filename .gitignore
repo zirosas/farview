@@ -36,3 +36,8 @@ site/config.js
 coverage/
 
 secret/
+
+skills/
+
+# local business planning documents
+/docs/BUSINESS*.md
