@@ -5,6 +5,7 @@ English-only release website, maintained in the same repository as the app:
 - `index.html`: landing page, capabilities, limitations and testing contact.
 - `privacy.html`: public privacy policy identifying zirosas as operator.
 - `support.html`: support and privacy contact, including Google-sign-in users.
+- `delete-data.html`: partial data deletion instructions and email request path without closing the account.
 - `delete-account.html` + `delete-account.js`: authenticated account deletion.
 - `site.json`: public identity, canonical URL and optional Google Play test link.
 - `runtime-config.json`: **public** Supabase anon/publishable key and service URLs.
@@ -45,6 +46,7 @@ The contact address is in `site/site.json` and the HTML; change them together.
 | Store website / landing | https://zirosas.github.io/farview/ |
 | Privacy policy | https://zirosas.github.io/farview/privacy.html |
 | Account deletion | https://zirosas.github.io/farview/delete-account.html |
+| Data deletion (keep account) | https://zirosas.github.io/farview/delete-data.html |
 | Support | https://zirosas.github.io/farview/support.html |
 
 Subsequent website changes deploy through `.github/workflows/pages.yml`.

@@ -4,7 +4,7 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'dist/site');
 const errors = [];
-for (const name of ['index.html', 'privacy.html', 'support.html', 'delete-account.html']) {
+for (const name of ['index.html', 'privacy.html', 'support.html', 'delete-account.html', 'delete-data.html']) {
   const html = fs.readFileSync(path.join(out, name), 'utf8');
   if (/support@farview\.app|example\.com|TODO|PLACEHOLDER/.test(html)) errors.push(`${name}: placeholder content`);
   for (const match of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
