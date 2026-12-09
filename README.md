@@ -2,6 +2,31 @@
 
 **Two phones. One connection.** FarView is a personal live camera app for Android-first React Native: turn a spare phone into a live camera and watch what matters.
 
+## License
+
+Copyright (C) 2026 Jiro Sasamoto and FarView contributors.
+
+FarView's original code, documentation and artwork are licensed under the
+**GNU General Public License version 3 only**, with a limited additional
+permission for the Google SDKs needed by Android Google Sign-In. This covers
+the app, shared code, server and website, except separately licensed materials.
+See [COPYING](COPYING), the full [GPL v3 text](LICENSE), and the
+[Google Sign-In linking exception](LICENSES/Google-Play-Services-exception.txt).
+FarView comes with **no warranty**. You may use, modify and redistribute it,
+including commercially, subject to those terms. No trademark rights are granted.
+
+Third-party dependencies and fonts retain their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the inventory and release
+requirements. Distribute matching Corresponding Source with a compliant source
+access method for each binary release. A hosted server alone does not trigger
+GPL source provision requirements in the way distributing a binary does.
+
+The app includes an offline license under **Settings → About → License & source
+code**. After editing the license notices, run `npm run licenses:generate`;
+`npm run licenses:check` verifies the bundled copy. Contributions are accepted
+under the same terms, including the Google Sign-In additional permission;
+identify any third-party material and its license when contributing.
+
 - **Camera phone:** stays ready on home Wi-Fi. Camera capture, encoding and transmission start only when a viewer joins.
 - **Viewer phone:** joins from 4G/5G and receives the live feed through WebRTC.
 - **Signaling:** Cloudflare Workers + Durable Objects relay authentication, SDP and ICE candidates. Media never passes through the Worker.

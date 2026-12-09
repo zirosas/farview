@@ -488,6 +488,12 @@ export default function SettingsScreen() {
           <Text style={[styles.aboutText, { color: colors.textFaint }]}>
             FarView {APP_VERSION} · Personal Live Camera
           </Text>
+          <ListRow
+            icon="info"
+            title="License & source code"
+            subtitle="GNU GPL v3 · Google Sign-In linking exception"
+            onPress={() => router.push('/license' as never)}
+          />
         </Card>
       </ScrollView>
     </SafeAreaView>

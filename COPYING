@@ -1,0 +1,21 @@
+FarView — personal live camera
+Copyright (C) 2026 Jiro Sasamoto and FarView contributors
+
+FarView is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License, version 3 only, as published
+by the Free Software Foundation.
+
+FarView is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See LICENSE for the full terms.
+
+The copyright holders grant the additional permission in
+LICENSES/Google-Play-Services-exception.txt under GPL version 3, section 7.
+
+This grant covers first-party code, documentation and artwork in this
+repository, including the app, shared code, server and website, except
+where a file carries a different license or third-party attribution.
+Third-party materials retain their original licenses; see
+THIRD_PARTY_NOTICES.md. No trademark rights are granted by this notice.
+
+Source: https://github.com/zirosas/farview

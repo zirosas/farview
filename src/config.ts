@@ -3,6 +3,9 @@ import Constants from 'expo-constants';
 /** Version shown in the UI. Source of truth: app.json → expo.version. */
 export const APP_VERSION = Constants.expoConfig?.version ?? '0.0.0';
 
+/** Public source repository for FarView and its license notices. */
+export const SOURCE_CODE_URL = 'https://github.com/zirosas/farview';
+
 /**
  * Runtime environment. Release bundles default to `production`; development
  * builds default to `development`. Set `EXPO_PUBLIC_APP_ENV` to override.

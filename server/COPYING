@@ -1,0 +1,9 @@
+FarView signaling server is part of FarView and is distributed under the
+GNU General Public License version 3 only with the additional permission
+described in the repository's COPYING file.
+
+Copyright (C) 2026 Jiro Sasamoto and FarView contributors
+
+See ../COPYING, ../LICENSE and
+../LICENSES/Google-Play-Services-exception.txt for the complete terms.
+Include those files when distributing this server separately.
