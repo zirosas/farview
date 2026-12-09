@@ -1,30 +1,26 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '../../src/auth/AuthProvider';
+import { isAuthCancellation } from '../../src/auth/auth.types';
 import { authErrorMessage } from '../../src/auth/messages';
 import { Button } from '../../src/components/Button';
-import { Field } from '../../src/components/Field';
 import { Icon } from '../../src/components/Icon';
 import { Logo } from '../../src/components/Logo';
 import { Screen } from '../../src/components/Screen';
 import { useSettings } from '../../src/settings';
 import { useTheme, radius, spacing } from '../../src/theme';
 
-/** Email/password or Google sign-in. */
+/** Google sign-in only — the single supported sign-in method. */
 export default function SignInScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ next?: string; oauthError?: string }>();
-  const { signIn, signInWithGoogle } = useAuth();
+  const params = useLocalSearchParams<{ next?: string }>();
+  const { signInWithGoogle } = useAuth();
   const { settings } = useSettings();
   const { colors } = useTheme();
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(
-    typeof params.oauthError === 'string' ? params.oauthError : null,
-  );
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const next =
@@ -32,15 +28,11 @@ export default function SignInScreen() {
       ? params.next
       : null;
 
-  const submit = async () => {
-    if (!email.trim() || !password) {
-      setError('Enter your email and password.');
-      return;
-    }
+  const submitGoogle = async () => {
     setBusy(true);
     setError(null);
     try {
-      await signIn(email, password);
+      await signInWithGoogle();
       if (next) {
         router.replace(next as never);
       } else if (settings.mode === 'camera') {
@@ -49,19 +41,8 @@ export default function SignInScreen() {
         router.replace('/home');
       }
     } catch (caught) {
-      setError(authErrorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitGoogle = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await signInWithGoogle();
-    } catch (caught) {
-      setError(authErrorMessage(caught));
+      // Closing the account picker is a normal outcome, not an error.
+      if (!isAuthCancellation(caught)) setError(authErrorMessage(caught));
     } finally {
       setBusy(false);
     }
@@ -76,74 +57,26 @@ export default function SignInScreen() {
       <View style={styles.hero}>
         <Logo size={44} />
         <Text style={[styles.lead, { color: colors.textMuted }]}>
-          Welcome back. Sign in to see and manage your cameras.
+          Welcome back. Sign in with your Google account to see and manage your
+          cameras.
         </Text>
       </View>
-
-      <Field
-        label="Email"
-        value={email}
-        onChangeText={(value) => {
-          setEmail(value);
-          setError(null);
-        }}
-        placeholder="you@example.com"
-        keyboardType="email-address"
-      />
-      <Field
-        label="Password"
-        value={password}
-        onChangeText={(value) => {
-          setPassword(value);
-          setError(null);
-        }}
-        placeholder="Your password"
-        secureTextEntry
-      />
 
       {error ? (
         <View style={[styles.errorRow, { backgroundColor: colors.dangerSoft }]}>
           <Icon name="alert" size={15} color={colors.danger} />
-          <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
+          <Text style={[styles.errorText, { color: colors.danger }]}>
+            {error}
+          </Text>
         </View>
       ) : null}
 
       <Button
-        title="Sign in"
-        onPress={() => void submit()}
+        title="Continue with Google"
+        onPress={() => void submitGoogle()}
         loading={busy}
         disabled={busy}
       />
-      <Button
-        title="Continue with Google"
-        variant="secondary"
-        onPress={() => void submitGoogle()}
-        disabled={busy}
-      />
-
-      <View style={styles.links}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/auth/reset-password' as never)}
-        >
-          <Text style={[styles.link, { color: colors.primary }]}>
-            Forgot password?
-          </Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            router.replace({
-              pathname: '/auth/sign-up',
-              params: next ? { next } : {},
-            } as never)
-          }
-        >
-          <Text style={[styles.link, { color: colors.textMuted }]}>
-            New to FarView? Create an account
-          </Text>
-        </Pressable>
-      </View>
     </Screen>
   );
 }
@@ -171,15 +104,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12,
     lineHeight: 18,
-    fontWeight: '600',
-  },
-  links: {
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingTop: spacing.sm,
-  },
-  link: {
-    fontSize: 13,
     fontWeight: '600',
   },
 });

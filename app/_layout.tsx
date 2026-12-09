@@ -4,7 +4,7 @@ import React from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { AuthLinkHandler, AuthProvider, useAuth } from '../src/auth/AuthProvider';
+import { AuthProvider, useAuth } from '../src/auth/AuthProvider';
 import { SettingsProvider, useSettings } from '../src/settings';
 import { DevicesProvider } from '../src/state/devices';
 import { ViewerProvider } from '../src/state/viewer';
@@ -26,7 +26,6 @@ function RootNavigator() {
   return (
     <DevicesProvider>
       <ViewerProvider settings={settings} getAccessToken={getAccessToken}>
-        <AuthLinkHandler />
         <StatusBar style={dark ? 'light' : 'dark'} />
         <Stack
           screenOptions={{

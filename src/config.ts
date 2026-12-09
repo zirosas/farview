@@ -72,6 +72,24 @@ export const SUPABASE_CONFIGURED = Boolean(
   SUPABASE_URL && SUPABASE_ANON_KEY,
 );
 
+/**
+ * Google OAuth client identifiers (public values only; never a client secret).
+ *
+ * `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` is the audience of the Google ID token
+ * used by native Google Sign-In (`signInWithIdToken`). It must match the
+ * Web-application OAuth client configured in Google Cloud Console and in the
+ * Supabase dashboard. The Android/iOS client IDs are resolved automatically by
+ * the native SDKs from package name + SHA-1 (Android) or bundle ID (iOS) and
+ * are never read by the app.
+ */
+export const GOOGLE_WEB_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ?? '';
+
+export const GOOGLE_IOS_CLIENT_ID =
+  process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID?.trim() ?? '';
+
+export const GOOGLE_SIGNIN_CONFIGURED = Boolean(GOOGLE_WEB_CLIENT_ID);
+
 export const DEFAULT_STUN_FROM_ENV =
   process.env.EXPO_PUBLIC_STUN_URLS?.trim() || DEFAULT_STUN_URLS;
 

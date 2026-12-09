@@ -60,6 +60,11 @@ if (!env.EXPO_PUBLIC_SIGNALING_URL) {
 if (!env.EXPO_PUBLIC_SUPABASE_URL || !env.EXPO_PUBLIC_SUPABASE_ANON_KEY) {
   warnings.push('Supabase URL/anon key are not set; sign-in will be unavailable.');
 }
+if (!env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) {
+  warnings.push(
+    'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID is not set; native Google sign-in will be unavailable.',
+  );
+}
 
 if (!app.android?.package || app.android.package === 'com.farview.poc') {
   problems.push('app.json android.package is still the POC id.');

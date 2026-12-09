@@ -78,6 +78,13 @@
         }
       ],
       "expo-secure-store",
+      "expo-dev-client",
+      [
+        "react-native-nitro-google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.667368180236-7au8o7017opsc9gi40cf7d5gt7946gat"
+        }
+      ],
       "./plugins/with-release-config"
     ]
   }

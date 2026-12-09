@@ -56,16 +56,6 @@ export default function PairScreen() {
               } as never)
             }
           />
-          <Button
-            title="Create an account"
-            variant="secondary"
-            onPress={() =>
-              router.push({
-                pathname: '/auth/sign-up',
-                params: { next: `/pair?token=${deepLinkToken}` },
-              } as never)
-            }
-          />
         </Screen>
       );
     }

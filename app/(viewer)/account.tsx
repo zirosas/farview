@@ -122,12 +122,6 @@ export default function AccountScreen() {
         <SectionHeader title="Security" />
         <Card style={styles.sectionCard}>
           <ListRow
-            icon="shield"
-            title="Change password"
-            subtitle="Choose a new password for this account"
-            onPress={() => router.push('/auth/update-password' as never)}
-          />
-          <ListRow
             icon="power"
             title="Sign out"
             subtitle="Cameras stay paired to your account"

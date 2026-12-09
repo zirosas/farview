@@ -104,10 +104,6 @@ export default function WelcomeScreen() {
         ]}
       >
         <Button
-          title="Create an account"
-          onPress={() => router.push('/auth/sign-up' as never)}
-        />
-        <Button
           title="Sign in"
           variant="secondary"
           onPress={() => router.push('/auth/sign-in' as never)}

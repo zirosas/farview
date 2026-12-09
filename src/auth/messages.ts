@@ -1,4 +1,4 @@
-/** Human-friendly messages for Supabase auth failures. */
+/** Human-friendly messages for Supabase and native auth failures. */
 export function authErrorMessage(error: unknown): string {
   const raw =
     error instanceof Error
@@ -8,17 +8,11 @@ export function authErrorMessage(error: unknown): string {
         : 'Something went wrong. Please try again.';
   const message = raw.toLowerCase();
 
-  if (message.includes('invalid login credentials')) {
-    return 'Email or password is incorrect.';
+  if (message.includes('invalid id token') || message.includes('id_token')) {
+    return 'Google sign-in could not be verified. Try again.';
   }
-  if (message.includes('email not confirmed')) {
-    return 'Confirm your email address first — check your inbox.';
-  }
-  if (message.includes('user already registered')) {
-    return 'An account with this email already exists. Sign in instead.';
-  }
-  if (message.includes('password should be at least')) {
-    return 'Use at least 8 characters for your password.';
+  if (message.includes('nonce')) {
+    return 'Google sign-in could not be verified. Try again.';
   }
   if (message.includes('rate limit') || message.includes('too many')) {
     return 'Too many attempts. Wait a moment and try again.';

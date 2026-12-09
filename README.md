@@ -48,7 +48,7 @@ for the one-time Pages setup. Google Play assets are in `docs/store/`.
 
 ### Viewer Mode
 
-- **Accounts**: email + password or Google sign-up/sign-in, email verification, password reset and account deletion, backed by Supabase Auth. Sessions are persisted in the OS keychain and refreshed automatically.
+- **Accounts**: native Google sign-in only, backed by Supabase Auth. Sessions are persisted in the OS keychain and refreshed automatically.
 - **Device pairing**: cameras pair with a 6-digit code (or QR); approval happens on the camera, sessions are single-use with a 5-minute expiry, codes are rate-limited and stored only as hashes (see `shared/pairing.ts`, `supabase/migrations/` and `server/src/pairing.ts`). Pairings and devices live in Supabase PostgreSQL scoped to the account's home, so they survive restarts and reinstalls. Live view checks home membership before signaling starts.
 - **Devices**: every camera and viewer phone registered to the account, with online/offline status, rename and removal. Removing a camera revokes its credentials and closes open streams immediately.
 - Bottom navigation: Home, Cameras, Activity, Settings.
@@ -248,20 +248,30 @@ A temporary “Force relay” switch is available under **ICE / TURN** in Viewer
    - Redirect URLs: `farview://auth/callback`, `farview://auth/recovery-callback`
    - A redirect to `localhost:3000` means Supabase is falling back to its
      default Site URL. Check that the two app URLs above are saved exactly.
-5. In **Authentication → Providers → Email**:
-   - Enable email + password.
-   - Keep “Confirm email” enabled if you want verification (recommended).
-6. To enable **Continue with Google**, configure Google OAuth:
+5. In **Authentication → Sign In / Up → Email**:
+   - Keep the provider enabled for the website's account-deletion page, but
+     turn **“Allow new users to sign up” OFF** — Google is the only way to
+     create new accounts.
+6. To enable **Continue with Google** (native Google Sign-In on Android),
+   configure the OAuth clients:
    - In Google Cloud Console, create a **Web application** OAuth client. Add
      `https://<project>.supabase.co/auth/v1/callback` as an authorized redirect
      URI. Configure the OAuth consent screen and test users if the app is still
      in testing mode.
+   - Create **Android** OAuth clients for `app.farview.mobile` with the
+     fingerprints of each signing certificate that ships the app: the debug
+     keystore (development builds), the upload key (directly installed release
+     builds) and the Google Play **App signing key** certificate (Play
+     distributed builds).
    - In **Supabase → Authentication → Providers → Google**, enable Google and
-     enter that client's ID and secret. Keep the secret in Supabase; it does not
-     belong in the app's `.env`.
-   - Keep `farview://auth/callback` in Supabase's redirect URLs from step 4.
-     The app opens Google's sign-in page in the device browser and returns to
-     FarView through that deep link.
+     enter the Web client's ID and secret. Keep "Skip nonce check" disabled.
+     The secret stays in Supabase; it does not belong in the app's `.env`.
+   - Set `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` in `.env` to the Web client's ID.
+   - Full details, the client table and a troubleshooting guide:
+     [`docs/NATIVE_AUTH.md`](docs/NATIVE_AUTH.md).
+   - The app opens Google's native account chooser (Credential Manager) — no
+     external browser. Testing requires an Expo development build; Expo Go
+     cannot load the native sign-in module.
 7. Optionally disable other unused providers (Apple, …).
 
 The app only reads homes/devices through the Worker or RLS-protected tables.
@@ -290,6 +300,9 @@ EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 
 EXPO_PUBLIC_STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
 EXPO_PUBLIC_FORCE_RELAY=false
+
+# Native Google Sign-In (public Web OAuth client ID — never a secret)
+EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=<web-client-id>.apps.googleusercontent.com
 ```
 
 Notes:
