@@ -2,6 +2,7 @@
   "expo": {
     "name": "FarView",
     "slug": "farview",
+    "owner": "zirosas",
     "version": "0.1.0",
     "scheme": "farview",
     "orientation": "default",
@@ -86,6 +87,11 @@
         }
       ],
       "./plugins/with-release-config"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3719fce3-459f-4736-8972-4d1ffbf5a627"
+      }
+    }
   }
 }

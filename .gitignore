@@ -35,6 +35,7 @@ site/runtime-config.json
 .DS_Store
 *.log
 coverage/
+.vscode/
 
 secret/
 
