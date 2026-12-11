@@ -121,17 +121,21 @@ export default function SettingsScreen() {
   };
 
   const confirmSignOut = () => {
-    Alert.alert('Sign out?', 'Your cameras stay paired to your account.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        style: 'destructive',
-        onPress: () => {
-          controller.disconnect();
-          void signOut().then(() => router.replace('/'));
+    Alert.alert(
+      'Sign out?',
+      'This phone\'s camera registration is removed from your account and it stops acting as a camera. Cameras on other phones stay paired.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign out',
+          style: 'destructive',
+          onPress: () => {
+            controller.disconnect();
+            void signOut().then(() => router.replace('/'));
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   const appearanceOptions: Array<{ value: AppearancePreference; label: string }> = [
@@ -174,7 +178,7 @@ export default function SettingsScreen() {
           <ListRow
             icon="power"
             title="Sign out"
-            subtitle="Cameras stay paired to your account"
+            subtitle="Stops this phone's camera and removes its registration"
             onPress={confirmSignOut}
           />
         </Card>

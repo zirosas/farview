@@ -34,11 +34,16 @@ the documented matrix as advisory, not as a gate.
 
 ### Why the "explicit sign-in" flow
 
-The **Continue with Google** button calls `presentExplicitSignIn()`, which
+The **Sign in with Google** button calls `presentExplicitSignIn()`, which
 always shows the Google account chooser (all device accounts + "add another
 account"). This keeps the flow predictable, supports account switching, and
 matches the product requirement that sign-in normally completes without an
 external browser.
+
+The button artwork is Google's pre-approved **Sign in with Google** asset
+(`assets/google-signin/`, light and dark variants) so the UI stays within the
+[Google Identity branding guidelines](https://developers.google.com/identity/branding-guidelines).
+Do not recolour it or rebuild it from app text; scale it proportionally only.
 
 ---
 
@@ -59,7 +64,7 @@ src/
 
 Flow:
 
-1. User taps **Continue with Google**.
+1. User taps **Sign in with Google**.
 2. `auth.service.signInWithProvider('google')` → `providers/google.ts`.
 3. `nonce.ts` generates a fresh nonce: `raw` + SHA-256 hex `digest`.
 4. Google SDK is configured with the **digest**; the account chooser opens.
@@ -68,13 +73,27 @@ Flow:
 7. Supabase hashes `raw` and validates it against the token's `nonce` claim.
 8. The existing Supabase session lifecycle takes over (persistence, refresh).
 
-UI components never call the native Google SDK or Supabase directly. Cancellation
-(`AuthError` with `code: 'cancelled'`) is treated as a normal outcome and is not
-shown as an error.
+UI components never call the native Google SDK or Supabase directly. A real
+picker dismissal (`AuthError` with `code: 'cancelled'`) is treated as a normal
+outcome and is not shown as an error. `noSavedCredentialFound` is different: it
+means the Google account request produced no usable account (typically a
+package/SHA-1 mismatch) and is surfaced as `code: 'no-credentials'`.
+
+Google is the only entry point to the app. Viewer, Camera and camera pairing all
+require a live session; unauthenticated screens redirect to `/auth/sign-in`
+instead of offering a second sign-in button. After signing in,
+`src/auth/landing.ts` picks the destination: a saved `camera` mode opens
+`/camera`, a saved `viewer` mode opens `/home`, and no saved mode opens the
+Viewer/Camera chooser at `/mode`. An explicit deep-link `next` wins so flows
+such as camera pairing can resume.
 
 On logout, both the Supabase session and the native Google credential state are
 cleared (`providers/google.ts → signOut()`), so the next sign-in always shows
-the full account chooser (account switching).
+the full account chooser (account switching). Sign-out also stops this phone's
+camera, deletes its camera registration from the account (`DELETE /devices/:id`)
+and removes the local `fvd_…` device token (`src/pairing/forget.ts`). A camera
+therefore never keeps streaming for the previous account after an explicit
+sign-out.
 
 Future iOS: add the Apple provider behind the same seam
 (`providers/apple.ts` + `AuthError` normalization); `AuthProvider` and the
@@ -186,7 +205,7 @@ npx expo start --dev-client
    client** (section 4).
 6. Install from the testing track on two physical Android devices.
 7. Verify on device 1 (fresh install):
-   - Continue with Google opens the native account chooser (no browser),
+   - Sign in with Google opens the native account chooser (no browser),
    - sign-in completes and lands on the authenticated Home,
    - sign out, sign in with a **different** Google account works,
    - kill and reopen the app → session restored without sign-in.
@@ -197,7 +216,13 @@ npx expo start --dev-client
    - live streaming still works after the auth migration.
 9. Offline: with airplane mode, sign-in fails with a network error and the
    picker is retryable; app restart still restores the previous session.
-10. Regression: QR pairing, pairing code, camera/viewer roles, unauthorized
+10. Session gate: with a saved Camera mode, sign out and relaunch — the app must
+    stop at sign-in, not start capture. Signed-out visits to `/camera`,
+    `/camera-pair`, `/mode` and `/pair?token=…` redirect to sign-in.
+11. Sign-out boundary: after signing out, this phone is no longer a camera for
+    the previous account, the device row is gone, and the local `fvd_…` token is
+    cleared even if the network is offline.
+12. Regression: QR pairing, pairing code, camera/viewer roles, unauthorized
     users cannot access paired devices (use two devices, `docs/TEST_PLAN.md`).
 
 ---
@@ -213,6 +238,28 @@ npx expo start --dev-client
 | Sign-in works in one build type, not another | Each build type needs its SHA-1 registered | Section 4 table covers debug, upload and Play App Signing certificates |
 | Google sign-in misconfigured message | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` missing from the build env | Rebuild with the variable set |
 | Session lost after restart | SecureStore chunked storage failure | Re-sign in; if it persists, check device keychain access |
+
+When the picker closes and the app returns to the login screen with no error,
+the native module has already logged the real reason. Read it with:
+
+```bash
+adb logcat -d -s GoogleSignInController:*
+```
+
+and compare the certificate actually used by the installed APK against the
+Android OAuth client in the same Google Cloud project as
+`EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`:
+
+```bash
+adb shell pm path app.farview.mobile       # base.apk path
+adb pull /data/app/.../base.apk /tmp/farview.apk
+"$ANDROID_HOME/build-tools/<version>/apksigner" verify --print-certs /tmp/farview.apk
+```
+
+Register that exact SHA-1 (debug keystore, upload key, or Play App Signing key —
+whichever signed the installed build) on an **Android** OAuth client whose
+package name is `app.farview.mobile`. A Play-distributed build is signed with
+the Play App Signing key, not the upload key, so both may need entries.
 
 Raw tokens (ID / access / refresh) are never logged and never shown in the UI;
 error messages are normalized in `src/auth/messages.ts` and

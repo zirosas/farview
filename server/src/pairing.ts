@@ -129,6 +129,7 @@ function toSessionView(row: PairingSessionRow): PairingSessionView {
     status: row.status === 'expired' ? 'expired' : row.status,
     expiresAt: Date.parse(row.expires_at),
     createdAt: Date.parse(row.created_at),
+    ownerEmail: row.camera_owner_email,
     requestedBy: row.claimed_by,
     requestedViewerName: row.claimed_by_name,
     cameraId: row.camera_id,
@@ -183,6 +184,8 @@ function mapSessionResult(result: string): {
       return { status: 429, error: 'rate-limited' };
     case 'no-home':
       return { status: 409, error: 'no-home' };
+    case 'account-mismatch':
+      return { status: 403, error: 'account-mismatch' };
     case 'forbidden':
       return { status: 403, error: 'forbidden' };
     case 'invalid-state':
@@ -245,6 +248,8 @@ function platformOf(request: Request, fallback?: unknown): string {
 async function createSession(
   env: Env,
   options: {
+    ownerId: string;
+    ownerEmail: string | null;
     cameraId: string;
     cameraClientId: string;
     cameraName: string;
@@ -260,6 +265,8 @@ async function createSession(
   const expiresAt = new Date(Date.now() + PAIRING_SESSION_TTL_MS).toISOString();
 
   const row = await sbRpc<PairingSessionRow>(env, 'pairing_open', {
+    p_camera_owner_id: options.ownerId,
+    p_camera_owner_email: options.ownerEmail,
     p_camera_id: options.cameraId,
     p_camera_client_id: options.cameraClientId,
     p_camera_name: options.cameraName,
@@ -284,6 +291,10 @@ async function createSession(
 }
 
 async function handleOpen(request: Request, env: Env): Promise<Response> {
+  const auth = await authContext(request, env);
+  if (auth?.kind !== 'user') {
+    return json({ error: 'unauthorized', code: 'unauthorized' }, 401);
+  }
   if (!(await rateLimitOpen(env, request))) {
     return json(
       { error: 'rate-limited', code: 'rate-limited' },
@@ -312,6 +323,8 @@ async function handleOpen(request: Request, env: Env): Promise<Response> {
   const cameraSecretHash = await sha256Hex(cameraSecret);
   try {
     return await createSession(env, {
+      ownerId: auth.user.userId,
+      ownerEmail: auth.user.email,
       cameraId,
       cameraClientId: clientId,
       cameraName: name,
@@ -332,16 +345,22 @@ async function handleCreateSession(
   env: Env,
   auth: AuthContext,
 ): Promise<Response> {
-  if (auth.kind !== 'camera') {
+  if (auth.kind !== 'user') {
     return json({ error: 'unauthorized', code: 'unauthorized' }, 401);
   }
-  const device = auth.device;
+  const device = await findCameraByToken(env, request.headers.get('x-camera-token') ?? '');
+  if (!device) return json({ error: 'device-revoked', code: 'device-revoked' }, 401);
+  if (device.registered_by !== auth.user.userId) {
+    return json({ error: 'account-mismatch', code: 'account-mismatch', message: 'Sign in with the account that registered this camera. Remove the camera before changing accounts.' }, 403);
+  }
   if (!device.camera_id) {
     return json({ error: 'invalid-state', code: 'invalid-state' }, 409);
   }
 
   try {
     return await createSession(env, {
+      ownerId: auth.user.userId,
+      ownerEmail: auth.user.email,
       cameraId: device.camera_id,
       cameraClientId: device.client_id,
       cameraName: device.name,
@@ -404,7 +423,7 @@ async function handleClaim(
   const mapped = mapSessionResult(row?.result ?? 'unavailable');
   if (mapped.error) {
     return json(
-      { error: mapped.error, code: mapped.error, session: row?.session ? toSessionView(row.session) : undefined },
+      { error: mapped.error, code: mapped.error, session: row?.session?.camera_owner_id === auth.user.userId ? toSessionView(row.session) : undefined },
       mapped.status,
     );
   }
@@ -438,28 +457,24 @@ async function authorizeSession(
   allowViewer: boolean,
 ): Promise<AuthContext | 'camera-secret' | 'viewer' | null> {
   const auth = await authContext(request, env);
-  if (auth) {
-    if (auth.kind === 'camera') {
-      if (row.camera_device_id) {
-        return auth.device.id === row.camera_device_id ? auth : null;
+  // Pairing always needs the account as well as proof of camera possession.
+  // Device tokens alone remain sufficient only for normal camera operation.
+  if (auth?.kind !== 'user' || !row.camera_owner_id) return null;
+  if (auth.user.userId === row.camera_owner_id) {
+    if (row.camera_device_id) {
+      const device = await findCameraByToken(env, request.headers.get('x-camera-token') ?? '');
+      if (device?.id === row.camera_device_id && device.registered_by === auth.user.userId) {
+        return { kind: 'camera', device };
       }
-      // Pre-registration session: the camera id must also match.
-      if (auth.device.camera_id === row.camera_id) return auth;
-      return null;
-    }
-    if (allowViewer && row.claimed_by === auth.user.userId) {
-      return 'viewer';
-    }
-    return null;
-  }
-
-  const secret = request.headers.get('x-camera-secret');
-  if (secret && row.camera_secret_hash) {
-    const hash = await sha256Hex(secret);
-    if (constantTimeEqual(hash, row.camera_secret_hash)) {
-      return 'camera-secret';
+    } else {
+      const secret = request.headers.get('x-camera-secret');
+      if (secret && row.camera_secret_hash &&
+          constantTimeEqual(await sha256Hex(secret), row.camera_secret_hash)) {
+        return 'camera-secret';
+      }
     }
   }
+  if (allowViewer && row.claimed_by === auth.user.userId) return 'viewer';
 
   return null;
 }

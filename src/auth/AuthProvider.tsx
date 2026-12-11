@@ -10,6 +10,8 @@ import React, {
 } from 'react';
 import { AppState } from 'react-native';
 
+import { clearCameraCredentials } from '../pairing/device';
+import { forgetCameraRegistration } from '../pairing/forget';
 import { useSettings } from '../settings';
 import {
   signInWithProvider,
@@ -30,7 +32,7 @@ interface AuthContextValue {
   session: Session | null;
   user: User | null;
   signInWithGoogle: () => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: (scope?: 'local' | 'global') => Promise<void>;
   deleteAccount: () => Promise<void>;
   getAccessToken: () => Promise<string | null>;
 }
@@ -38,7 +40,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(!SUPABASE_CONFIGURED);
   const refreshInFlight = useRef<Promise<string | null> | null>(null);
@@ -108,13 +110,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
-    // Native Google Sign-In + Supabase ID token exchange.
-    await signInWithProvider('google');
+    // Native Google Sign-In + Supabase ID token exchange. Apply the returned
+    // session immediately: navigation happens right after this resolves, and
+    // the viewer guard must never see a signed-in user as signed out.
+    const nextSession = await signInWithProvider('google');
+    if (nextSession) setSession(nextSession);
   }, []);
 
-  const signOut = useCallback(async () => {
-    await signOutFromAllProviders();
-  }, []);
+  const signOut = useCallback(async (scope: 'local' | 'global' = 'global') => {
+    // Sign-out is the security boundary for this phone's camera identity:
+    // remove the camera from the account and stop it before the session is
+    // gone. Local credentials are cleared even if the server is unreachable,
+    // so the device token can never outlive the sign-out.
+    await forgetCameraRegistration({
+      signalingUrl: settings.signalingUrl,
+      getAccessToken,
+      knownDeviceId: settings.cameraDeviceId,
+    }).catch(() => undefined);
+    update({ mode: '', cameraId: '', cameraDeviceId: '' });
+    await signOutFromAllProviders(scope);
+  }, [getAccessToken, settings.signalingUrl, update]);
 
   const deleteAccount = useCallback(async () => {
     if (!supabase) throw new Error('Supabase is not configured.');
@@ -131,6 +146,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!response.ok) {
       throw new Error(`Could not delete the account (HTTP ${response.status}).`);
     }
+    // The account deletion cascades device rows; drop the local token too so
+    // this phone cannot keep presenting removed camera credentials.
+    await clearCameraCredentials();
     await signOutFromAllProviders();
   }, [getAccessToken, settings.signalingUrl]);
 

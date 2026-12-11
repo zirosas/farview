@@ -1,10 +1,12 @@
 import { useRouter } from 'expo-router';
 import React, { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '../src/auth/AuthProvider';
-import { Button } from '../src/components/Button';
+import { postSignInDestination } from '../src/auth/landing';
+import { useGoogleSignIn } from '../src/auth/useGoogleSignIn';
+import { GoogleSignInButton } from '../src/components/GoogleSignInButton';
 import { Icon } from '../src/components/Icon';
 import { Logo } from '../src/components/Logo';
 import { APP_VERSION } from '../src/config';
@@ -14,9 +16,9 @@ import { useTheme, spacing } from '../src/theme';
 /**
  * Welcome / launch screen.
  *
- * A saved mode skips this screen entirely. Viewer Mode needs the account
- * session; Use as Camera works without an account, so it is always reachable
- * from here.
+ * Google is the only sign-in method, and no role works without a session:
+ * Viewer, Camera and camera registration all require it. A saved mode only
+ * decides where a signed-in user lands, it never bypasses sign-in.
  */
 export default function WelcomeScreen() {
   const router = useRouter();
@@ -24,17 +26,13 @@ export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
   const { settings } = useSettings();
   const { ready, session, configured } = useAuth();
+  const signedIn = Boolean(session);
+  const { signIn, busy, error } = useGoogleSignIn();
 
   useEffect(() => {
-    if (!ready) return;
-    if (settings.mode === 'camera') {
-      router.replace('/camera');
-      return;
-    }
-    if (session) {
-      router.replace('/home');
-    }
-  }, [ready, router, session, settings.mode]);
+    if (!ready || !signedIn) return;
+    router.replace(postSignInDestination(settings.mode) as never);
+  }, [ready, router, settings.mode, signedIn]);
 
   const bullets: Array<{
     icon: 'eye' | 'camera' | 'eyeOff';
@@ -103,25 +101,16 @@ export default function WelcomeScreen() {
           { paddingHorizontal: sp.xl, paddingBottom: Math.max(insets.bottom, sp.xl) },
         ]}
       >
-        <Button
-          title="Sign in"
-          variant="secondary"
-          onPress={() => router.push('/auth/sign-in' as never)}
-        />
-        <Pressable
-          accessibilityRole="button"
-          onPress={() =>
-            router.push(
-              (settings.cameraDeviceId ? '/camera' : '/camera-pair') as never,
-            )
-          }
-          style={({ pressed }) => [styles.cameraLink, pressed && { opacity: 0.6 }]}
-        >
-          <Icon name="camera" size={15} color={colors.textMuted} />
-          <Text style={[styles.cameraLinkText, { color: colors.textMuted }]}>
-            Use this phone as a camera
+        {error ? (
+          <Text style={[styles.authError, { color: colors.danger }]}>
+            {error}
           </Text>
-        </Pressable>
+        ) : null}
+        <GoogleSignInButton
+          onPress={() => void signIn()}
+          loading={busy}
+          style={styles.googleButton}
+        />
         {!configured ? (
           <Text style={[styles.configHint, { color: colors.warn }]}>
             Supabase is not configured in this build.
@@ -186,16 +175,14 @@ const styles = StyleSheet.create({
   footer: {
     gap: spacing.md,
   },
-  cameraLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: spacing.xs,
+  googleButton: {
+    alignSelf: 'center',
   },
-  cameraLinkText: {
-    fontSize: 13,
+  authError: {
+    fontSize: 12,
+    lineHeight: 18,
     fontWeight: '600',
+    textAlign: 'center',
   },
   configHint: {
     fontSize: 11,

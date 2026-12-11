@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -9,23 +9,34 @@ import { useSettings } from '../src/settings';
 import { useTheme, radius, spacing } from '../src/theme';
 
 /**
- * Mode selection: watch cameras or use this phone as a camera. The choice is
- * persisted, so later launches skip this screen. Use as Camera works without
- * an account. This screen is always reachable from Settings / Camera.
+ * Mode selection: watch cameras or use this phone as a camera. Both roles need
+ * the Google account session, so this screen is only reachable while signed in.
+ * The choice is persisted, so later launches skip this screen. This screen is
+ * always reachable from Settings / Camera.
  */
 export default function ModeScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const { settings, update } = useSettings();
-  const { session } = useAuth();
+  const { ready, session } = useAuth();
+
+  if (!ready) return null;
+  if (!session) {
+    return (
+      <Redirect
+        href={
+          {
+            pathname: '/auth/sign-in',
+            params: { next: '/mode' },
+          } as never
+        }
+      />
+    );
+  }
 
   const openViewer = () => {
     update({ mode: 'viewer' });
-    if (session) {
-      router.replace('/home');
-    } else {
-      router.push('/auth/sign-in' as never);
-    }
+    router.replace('/home');
   };
 
   const openCamera = () => {
@@ -42,14 +53,14 @@ export default function ModeScreen() {
       icon: 'eye' as const,
       title: 'Viewer',
       body: 'Watch your cameras live and check in whenever you like.',
-      cta: session ? 'Open Home' : 'Sign in to watch',
+      cta: 'Open Home',
       onPress: openViewer,
     },
     {
       icon: 'camera' as const,
       title: 'Camera',
-      body: 'Turn this phone into a live camera. Capture only runs while someone is watching.',
-      cta: 'Open camera',
+      body: 'Register this phone with the same Google account as your viewer. Capture only runs while someone is watching.',
+      cta: settings.cameraDeviceId.trim() ? 'Open camera' : 'Register camera',
       onPress: openCamera,
     },
   ];

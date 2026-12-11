@@ -45,7 +45,16 @@ export default function ViewerLayout() {
   }
 
   if (!session) {
-    return <Redirect href={'/auth/sign-in' as never} />;
+    return (
+      <Redirect
+        href={
+          {
+            pathname: '/auth/sign-in',
+            params: { next: pathname },
+          } as never
+        }
+      />
+    );
   }
 
   return (

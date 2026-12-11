@@ -1,8 +1,9 @@
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAuth } from '../src/auth/AuthProvider';
 import { Button } from '../src/components/Button';
 import { Icon } from '../src/components/Icon';
 import { QrCode } from '../src/components/QrCode';
@@ -29,8 +30,48 @@ import { PAIRING_SESSION_TTL_MS } from '../shared/pairing';
 
 type Stage = 'idle' | 'waiting' | 'pending-approval' | 'paired' | 'error';
 
+/**
+ * Turn pairing API failures into something actionable. A bare `unauthorized`
+ * from these endpoints almost always means the deployed signaling Worker is
+ * older than the app: it does not understand the account + camera credential
+ * model yet, so it rejects the request even though the user is signed in.
+ */
+function pairingErrorMessage(caught: unknown, fallback: string): string {
+  if (caught instanceof PairingApiError) {
+    if (caught.code === 'unauthorized') {
+      return 'The signaling server rejected this request. Update the server (apply the pairing migration and deploy the Worker), then try again.';
+    }
+    if (caught.code === 'device-revoked') {
+      return 'This camera’s registration was removed. Pair it again to register it with your account.';
+    }
+    return caught.message;
+  }
+  return fallback;
+}
+
 export default function CameraPairScreen() {
+  const { ready, session } = useAuth();
+  if (!ready) return null;
+  // Signing in is the only way into the app, so pairing never asks again:
+  // an unauthenticated visit is just bounced to the sign-in screen.
+  if (!session) {
+    return (
+      <Redirect
+        href={
+          {
+            pathname: '/auth/sign-in',
+            params: { next: '/camera-pair' },
+          } as never
+        }
+      />
+    );
+  }
+  return <SignedInCameraPairScreen key={session.user.id} />;
+}
+
+function SignedInCameraPairScreen() {
   const router = useRouter();
+  const { getAccessToken, user } = useAuth();
   const t = forcedDarkTheme;
   const colors = t.colors;
   const { settings, update } = useSettings();
@@ -42,6 +83,8 @@ export default function CameraPairScreen() {
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(Date.now());
   const [error, setError] = useState<string | null>(null);
+  const [ownerEmail, setOwnerEmail] = useState<string | null>(null);
+  const activeRef = useRef(true);
   const [viewerName, setViewerName] = useState<string | null>(null);
 
   const identityRef = useRef<{ deviceId: string; name: string } | null>(null);
@@ -58,8 +101,10 @@ export default function CameraPairScreen() {
   }, []);
 
   useEffect(() => {
+    activeRef.current = true;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => {
+      activeRef.current = false;
       clearInterval(timer);
       stopPolling();
     };
@@ -69,10 +114,11 @@ export default function CameraPairScreen() {
     const credentials = credentialsRef.current;
     return createPairingClient({
       signalingUrl: settings.signalingUrl,
-      token: credentials?.token ?? null,
+      getToken: getAccessToken,
+      cameraToken: credentials?.token ?? null,
       cameraSecret: credentials?.token ? null : credentials?.secret ?? null,
     });
-  }, [settings.signalingUrl]);
+  }, [getAccessToken, settings.signalingUrl]);
 
   const beginPairing = useCallback(async () => {
     stopPolling();
@@ -91,11 +137,11 @@ export default function CameraPairScreen() {
     }
 
     try {
-      const identity =
-        identityRef.current ?? (await loadDeviceIdentity());
+      const [identity, credentials] = await Promise.all([
+        identityRef.current ?? loadDeviceIdentity(),
+        credentialsRef.current ?? loadCameraCredentials(),
+      ]);
       identityRef.current = identity;
-      const credentials =
-        credentialsRef.current ?? (await loadCameraCredentials());
       credentialsRef.current = credentials;
 
       const client = makeClient();
@@ -103,6 +149,7 @@ export default function CameraPairScreen() {
       const openAsNew = () =>
         createPairingClient({
           signalingUrl: settings.signalingUrl,
+          getToken: getAccessToken,
           cameraSecret: credentials.secret ?? '',
         }).openSession({
           cameraId: credentials.cameraId,
@@ -111,8 +158,7 @@ export default function CameraPairScreen() {
           cameraSecret: credentials.secret ?? '',
         });
 
-      // Registered cameras open a session for another viewer; unregistered
-      // cameras prove ownership with their locally generated secret.
+      // Both paths authenticate the account and prove possession of this phone.
       let result;
       if (credentials.token) {
         try {
@@ -120,7 +166,7 @@ export default function CameraPairScreen() {
         } catch (caught) {
           // The camera may have been removed from its home. Fall back to
           // first-time pairing, which re-registers it with a fresh token.
-          if (caught instanceof PairingApiError && caught.status === 401) {
+          if (caught instanceof PairingApiError && caught.code === 'device-revoked') {
             await clearCameraRegistration();
             credentialsRef.current = {
               ...credentials,
@@ -136,6 +182,8 @@ export default function CameraPairScreen() {
         result = await openAsNew();
       }
 
+      if (!activeRef.current) return;
+      setOwnerEmail(result.session.ownerEmail);
       setToken(result.token);
       setCode(result.code);
       setSessionId(result.session.id);
@@ -147,6 +195,7 @@ export default function CameraPairScreen() {
         void (async () => {
           try {
             const view = await makeClient().getSession(result.session.id);
+            if (!activeRef.current) return;
             if (view.status === 'pending-approval') {
               setStage('pending-approval');
               setViewerName(view.requestedViewerName);
@@ -164,13 +213,9 @@ export default function CameraPairScreen() {
       }, 2_000);
     } catch (caught) {
       setStage('error');
-      setError(
-        caught instanceof PairingApiError
-          ? caught.message
-          : 'Could not reach the signaling server.',
-      );
+      setError(pairingErrorMessage(caught, 'Could not reach the signaling server.'));
     }
-  }, [makeClient, settings.signalingUrl, stopPolling]);
+  }, [getAccessToken, makeClient, settings.signalingUrl, stopPolling]);
 
   useEffect(() => {
     void beginPairing();
@@ -204,11 +249,7 @@ export default function CameraPairScreen() {
       setTimeout(() => router.replace('/camera'), 900);
     } catch (caught) {
       setStage('error');
-      setError(
-        caught instanceof PairingApiError
-          ? caught.message
-          : 'Approval failed. Try again.',
-      );
+      setError(pairingErrorMessage(caught, 'Approval failed. Try again.'));
     }
   }, [makeClient, router, sessionId, stopPolling, update]);
 
@@ -263,7 +304,7 @@ export default function CameraPairScreen() {
           <Icon name="back" size={18} color={colors.text} />
         </Pressable>
         <View style={styles.headerText}>
-          <Text style={[styles.title, { color: colors.text }]}>Pair a viewer</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Register camera</Text>
         </View>
         {stage === 'waiting' && !expired ? (
           <StatusPill label="Waiting" tone="primary" icon="refresh" />
@@ -281,6 +322,9 @@ export default function CameraPairScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+      <Text style={[styles.waitingText, { color: colors.textMuted }]}>
+        Registering to {ownerEmail ?? user?.email ?? 'your signed-in account'}. Use this same Google account on your viewing phone.
+      </Text>
       {stage === 'error' ? (
         <StateBlock
           icon="alert"
@@ -301,7 +345,7 @@ export default function CameraPairScreen() {
         <StateBlock
           icon="alert"
           title="Viewer wants to connect"
-          body={`${viewerName ?? 'A viewer'} is requesting access to this camera. Approve to complete the pairing.`}
+          body={`${viewerName ?? 'Your viewing phone'} is requesting access. Register this camera to ${ownerEmail ?? user?.email ?? 'your signed-in account'}? This account will be able to watch live video from this camera.`}
           action={
             <View style={styles.errorActions}>
               <Button title="Approve" onPress={() => void approve()} />
@@ -349,6 +393,7 @@ export default function CameraPairScreen() {
             ) : null}
             <Button
               title="Refresh code"
+              disabled={stage === 'idle'}
               variant="secondary"
               compact
               onPress={() => void beginPairing()}

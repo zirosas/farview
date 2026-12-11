@@ -87,6 +87,8 @@ export function PairingClaimFlow({
           return 'Too many attempts. Wait a moment and try again.';
         case 'already-claimed':
           return 'Another viewer is already pairing with this camera.';
+        case 'account-mismatch':
+          return 'Sign in with the same Google account on both phones, then try again.';
         case 'forbidden':
           return 'This camera belongs to another home.';
         case 'no-home':

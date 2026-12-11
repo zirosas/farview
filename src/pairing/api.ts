@@ -14,14 +14,15 @@ import { buildHttpUrl, isValidSignalingUrl } from '../utils/signalingUrl';
 /**
  * Typed client for the FarView pairing/device API.
  *
- * Viewers pass their Supabase access token (resolved per request so refreshes
- * are picked up). Cameras pass either the device token issued at pairing or,
- * before registration, the camera secret generated on the device.
+ * Both phones pass their Supabase access token, resolved per request.
+ * Camera pairing also requires its saved device credential or, before
+ * registration, the locally generated camera secret.
  */
 
 export type PairingApiErrorCode =
   | 'invalid-request'
   | 'unauthorized'
+  | 'account-mismatch'
   | 'forbidden'
   | 'not-found'
   | 'expired'
@@ -61,6 +62,8 @@ export interface PairingClientConfig {
   token?: string | null;
   /** Resolve a fresh token per request (viewers). */
   getToken?: () => Promise<string | null>;
+  /** Existing camera credential, paired with the signed-in account token. */
+  cameraToken?: string | null;
   /** Pre-registration camera secret. */
   cameraSecret?: string | null;
 }
@@ -91,6 +94,7 @@ async function call<T>(
   };
   if (token) headers.authorization = `Bearer ${token}`;
   if (config.cameraSecret) headers['x-camera-secret'] = config.cameraSecret;
+  if (config.cameraToken) headers['x-camera-token'] = config.cameraToken;
 
   let response: Response;
   try {
@@ -141,7 +145,7 @@ export function createPairingClient(config: PairingClientConfig) {
       });
     },
 
-    /** Registered camera (device token): open a session for another viewer. */
+    /** Registered camera: account token plus device credential required. */
     createSession(): Promise<CreateSessionResponse> {
       return call<CreateSessionResponse>(config, '/pairing/sessions', {
         method: 'POST',

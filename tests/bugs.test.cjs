@@ -490,3 +490,63 @@ test('camera restarts after a sustained ICE failure', async () => {
   await sleep(40);
   assert.equal(peers.length, 2, 'camera session was not rebuilt after the failure');
 });
+
+test('credential revocation stops camera capture and the viewer peer connection', async () => {
+  for (const role of ['camera', 'viewer']) {
+    let client;
+    let stopped = 0;
+    const effects = [];
+    const cleanups = [];
+    const react = {
+      useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+      useRef: (current) => ({ current }),
+      useCallback: (callback) => callback,
+      useEffect: (effect) => effects.push(effect),
+    };
+    class SignalClient {
+      constructor(options) { this.options = options; client = this; }
+      connect() {}
+      disconnect() { this.options.onStatus('closed'); }
+      send() {}
+    }
+    class Session {
+      constructor(viewerId) { this.viewerId = viewerId; }
+      async start() {}
+      stop() { stopped += 1; }
+    }
+    const mocks = {
+      react,
+      'react-native-webrtc': { permissions: { query: async () => 'granted' } },
+      '../signaling/client': { SignalingClient: SignalClient },
+      '../config': { TIMING: { turnRefreshMs: 60000 } },
+      '../utils/id': { createClientId: () => 'test-client' },
+      '../webrtc/ice': { buildIceConfig: () => ({}), describeIceConfig: () => '' },
+      '../webrtc/turn': { resolveIceConfig: async () => ({ ice: {}, summary: '' }) },
+      '../webrtc/cameraSession': { CameraSession: Session },
+      '../webrtc/viewerSession': { ViewerSession: Session },
+      './useLogger': { useLogger: () => ({ entries: [], log() {}, clear() {} }) },
+    };
+    const file = role === 'camera' ? 'useCameraController' : 'useViewerController';
+    const module = load(`src/hooks/${file}.ts`, mocks);
+    const settings = { signalingUrl: 'https://example.test', deviceId: 'dev-testing123' };
+    const controller = module[file](settings, role === 'camera'
+      ? { cameraId: 'cam-testing123', deviceId: 'dev-testing123', getToken: async () => 'device-token' }
+      : async () => 'user-token');
+    for (const effect of effects) {
+      const cleanup = effect();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+    if (role === 'camera') {
+      client.options.onMessage({ type: 'viewer-joined', viewerId: 'viewer-test' });
+    } else {
+      controller.connect('cam-testing123');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    assert.ok(client, `${role} did not connect`);
+    client.options.onStatus('reconnecting', 'temporary network loss');
+    assert.equal(stopped, 0, `${role} stopped on a temporary connection loss`);
+    client.options.onStatus('error', 'credentials revoked');
+    assert.equal(stopped, 1, `${role} kept streaming after credential revocation`);
+    for (const cleanup of cleanups) cleanup();
+  }
+});

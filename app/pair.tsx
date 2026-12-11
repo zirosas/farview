@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -25,7 +25,6 @@ export default function PairScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ token?: string; redirect?: string }>();
   const { session } = useAuth();
-  const { colors } = useTheme();
 
   const deepLinkToken =
     typeof params.token === 'string' && params.token.trim()
@@ -35,28 +34,14 @@ export default function PairScreen() {
   if (deepLinkToken) {
     if (!session) {
       return (
-        <Screen
-          title="Pair camera"
-          eyebrow="FarView"
-          onBack={() => router.back()}
-        >
-          <View style={[styles.warnCard, { backgroundColor: colors.warnSoft }]}>
-            <Icon name="shield" size={15} color={colors.warn} />
-            <Text style={[styles.infoText, { color: colors.warn }]}>
-              Sign in to your FarView account before pairing a camera. The
-              camera will be added to your account.
-            </Text>
-          </View>
-          <Button
-            title="Sign in"
-            onPress={() =>
-              router.push({
-                pathname: '/auth/sign-in',
-                params: { next: `/pair?token=${deepLinkToken}` },
-              } as never)
-            }
-          />
-        </Screen>
+        <Redirect
+          href={
+            {
+              pathname: '/auth/sign-in',
+              params: { next: `/pair?token=${deepLinkToken}` },
+            } as never
+          }
+        />
       );
     }
     return (
@@ -182,13 +167,6 @@ function ConnectionSetupScreen() {
 
 const styles = StyleSheet.create({
   infoCard: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    alignItems: 'flex-start',
-  },
-  warnCard: {
     flexDirection: 'row',
     gap: spacing.sm,
     borderRadius: radius.md,

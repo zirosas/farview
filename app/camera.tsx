@@ -24,9 +24,10 @@ import { Button } from '../src/components/Button';
 import { DebugPanel, type DebugSection } from '../src/components/DebugPanel';
 import { Icon } from '../src/components/Icon';
 import { StatusPill, type StatusTone } from '../src/components/StatusPill';
+import { useAuth } from '../src/auth/AuthProvider';
 import { useBattery } from '../src/hooks/useBattery';
 import { useCameraController } from '../src/hooks/useCameraController';
-import { loadCameraCredentials, clearCameraCredentials } from '../src/pairing/device';
+import { loadCameraCredentials } from '../src/pairing/device';
 import { useRtcStats } from '../src/hooks/useRtcStats';
 import { useSettings } from '../src/settings';
 import { forcedDarkTheme, spacing, radius } from '../src/theme';
@@ -50,12 +51,27 @@ import { sessionState, signalingState } from '../src/utils/uiState';
  */
 export default function CameraScreen() {
   const router = useRouter();
+  const { ready: authReady, session: authSession } = useAuth();
+  const signedIn = Boolean(authSession);
   const { settings, update } = useSettings();
   const [credentials, setCredentials] = useState<
     Awaited<ReturnType<typeof loadCameraCredentials>> | null
   >(null);
 
+  // A camera is only usable while signed in. Without a session the screen
+  // neither loads device credentials nor starts capture; it returns to sign-in.
   useEffect(() => {
+    if (!authReady) return;
+    if (!signedIn) {
+      setCredentials(null);
+      router.replace(
+        {
+          pathname: '/auth/sign-in',
+          params: { next: '/camera' },
+        } as never,
+      );
+      return;
+    }
     let mounted = true;
     loadCameraCredentials()
       .then((loaded) => {
@@ -71,19 +87,30 @@ export default function CameraScreen() {
     return () => {
       mounted = false;
     };
-  }, [router]);
+  }, [authReady, router, signedIn]);
 
   const cameraAuth = React.useMemo(
     () =>
-      credentials?.token
+      signedIn && credentials?.token
         ? {
             cameraId: credentials.cameraId,
             deviceId: credentials.deviceId,
             getToken: async () => credentials.token,
           }
         : null,
-    [credentials],
+    [credentials, signedIn],
   );
+
+  // Signing out clears this phone's camera registration. Stop an already
+  // running camera when that transition happens; checking only the current
+  // value would break older installs whose settings predate the saved id.
+  const registeredDeviceId = settings.cameraDeviceId.trim();
+  const previousRegisteredDeviceId = React.useRef(registeredDeviceId);
+  useEffect(() => {
+    const wasRegistered = previousRegisteredDeviceId.current.trim();
+    previousRegisteredDeviceId.current = registeredDeviceId;
+    if (wasRegistered && !registeredDeviceId) setCredentials(null);
+  }, [registeredDeviceId]);
 
   const controller = useCameraController(settings, cameraAuth);
   const { width, height } = useWindowDimensions();
@@ -186,23 +213,11 @@ export default function CameraScreen() {
     });
   };
 
-  const forgetCamera = () => {
+  const explainAccountChange = () => {
     Alert.alert(
-      'Forget this camera?',
-      'This removes the camera registration from this phone and stops streaming. The camera can be paired again later.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Forget',
-          style: 'destructive',
-          onPress: () => {
-            controller.stopCamera();
-            clearCameraCredentials();
-            update({ cameraId: '', cameraDeviceId: '' });
-            router.replace('/camera-pair');
-          },
-        },
-      ],
+      'Change camera account',
+      'First remove this camera from Devices on your viewing phone. Then open Pairing QR / code here and sign in with the new Google account on both phones.',
+      [{ text: 'OK' }],
     );
   };
 
@@ -258,6 +273,8 @@ export default function CameraScreen() {
       ],
     },
   ];
+
+  if (!authReady || !authSession) return null;
 
   return (
     <>
@@ -448,12 +465,12 @@ export default function CameraScreen() {
               </View>
               <Text style={[styles.controlHint, { color: colors.textFaint }]}>
                 Pairing QR code / Pairing code: opens a QR code and a 6-digit
-                code on this phone for a new viewer.
+                code for a viewing phone signed in to the same Google account.
               </Text>
               <Button
-                title="Forget camera"
+                title="Change camera account"
                 variant="secondary"
-                onPress={forgetCamera}
+                onPress={explainAccountChange}
               />
 
               <View style={styles.screenSaverRow}>

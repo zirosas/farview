@@ -7,9 +7,8 @@
  *
  * Flow:
  *   1. Camera opens a pairing session (5 minutes, single-use) and shows a QR
- *      token plus a 6-digit code. Unregistered cameras authenticate the
- *      session with a locally generated camera secret; registered cameras use
- *      their device token instead.
+ *      token plus a 6-digit code. Both phones sign in to the same account.
+ *      Cameras also prove possession with a local secret or device token.
  *   2. A signed-in viewer claims the session with the token (QR) or the code.
  *      The session is bound to the viewer's home.
  *   3. The camera approves or rejects the request. Approval creates the camera
@@ -79,6 +78,8 @@ export interface PairedCamera {
 
 export interface PairingSessionView {
   id: string;
+  /** Server-verified account registering the camera. */
+  ownerEmail: string | null;
   status: PairingStatus;
   expiresAt: number;
   createdAt: number;
@@ -156,6 +157,7 @@ export interface PairingErrorBody {
   code?:
     | 'invalid-request'
     | 'unauthorized'
+    | 'account-mismatch'
     | 'forbidden'
     | 'not-found'
     | 'expired'

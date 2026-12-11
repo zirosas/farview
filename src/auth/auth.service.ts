@@ -1,3 +1,5 @@
+import type { Session } from '@supabase/supabase-js';
+
 import type { AuthProvider } from './auth.types';
 import { AuthError } from './auth.types';
 import { supabase } from './supabase';
@@ -28,14 +30,14 @@ const SUPABASE_CONFIG_MESSAGE =
 
 export async function signInWithProvider(
   provider: AuthProvider,
-): Promise<void> {
+): Promise<Session | null> {
   if (!supabase) {
     throw new AuthError('configuration', SUPABASE_CONFIG_MESSAGE);
   }
 
   const credentials = await requestProviderCredentials(provider);
 
-  const { error } = await supabase.auth.signInWithIdToken({
+  const { data, error } = await supabase.auth.signInWithIdToken({
     provider: credentials.provider,
     token: credentials.idToken,
     nonce: credentials.nonce,
@@ -47,6 +49,7 @@ export async function signInWithProvider(
       { provider: credentials.provider, cause: error },
     );
   }
+  return data?.session ?? null;
 }
 
 async function requestProviderCredentials(
@@ -65,14 +68,14 @@ async function requestProviderCredentials(
 }
 
 /**
- * Sign out everywhere:
+ * Sign out of both authentication providers (optionally just this phone):
  *  - Supabase session (persists in the OS keychain via the storage adapter),
  *  - native Google credential state, so the next sign-in always shows the
  *    account chooser (account switching).
  */
-export async function signOutFromAllProviders(): Promise<void> {
+export async function signOutFromAllProviders(scope: 'local' | 'global' = 'global'): Promise<void> {
   await clearGoogleSession();
   if (supabase) {
-    await supabase.auth.signOut().catch(() => undefined);
+    await supabase.auth.signOut({ scope }).catch(() => undefined);
   }
 }

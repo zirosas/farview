@@ -28,6 +28,8 @@ export interface DeviceRow {
 }
 
 export interface PairingSessionRow {
+  camera_owner_id: string | null;
+  camera_owner_email: string | null;
   id: string;
   home_id: string | null;
   camera_device_id: string | null;

@@ -187,6 +187,8 @@ export function useViewerController(
             clientId: createClientId('view'),
             deviceId: current.deviceId || undefined,
             onStatus: (status, detail) => {
+              // Closing signaling alone does not close the media connection.
+              if (status === 'error') stopAll(detail ?? 'viewer authorization ended');
               setSignaling(status);
               setSignalingDetail(detail);
             },

@@ -156,6 +156,9 @@ export function useCameraController(
       clientId: createClientId('cam'),
       deviceId: auth.deviceId ?? undefined,
       onStatus: (status, detail) => {
+        // A fatal signaling close includes credential revocation. WebRTC
+        // media can outlive its signaling socket, so explicitly stop capture.
+        if (status === 'error') stopSession(detail ?? 'camera authorization ended');
         setSignaling(status);
         setSignalingDetail(detail);
       },

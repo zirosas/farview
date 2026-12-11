@@ -1,6 +1,7 @@
 import {
   GoogleOneTapSignIn,
   isErrorWithCode,
+  isNoSavedCredentialFoundResponse,
   isSuccessResponse,
   statusCodes,
 } from 'react-native-nitro-google-signin';
@@ -69,8 +70,21 @@ export async function requestGoogleCredentials(): Promise<ProviderCredentials> {
       return { provider: GOOGLE_PROVIDER, idToken, nonce: raw };
     }
 
-    // `cancelled` (and `noSavedCredentialFound` after an explicit request)
-    // means the picker produced nothing usable.
+    // `noSavedCredentialFound` means the credential request completed without
+    // an account. Surface it instead of treating it like a user cancellation:
+    // silently returning leaves the login button looking like a no-op.
+    if (isNoSavedCredentialFoundResponse(response)) {
+      throw new AuthError(
+        'no-credentials',
+        'Google returned no account for this app. Check that the Android OAuth client matches this build (package name and signing certificate SHA-1).',
+        { provider: GOOGLE_PROVIDER },
+      );
+    }
+
+    // `cancelled` means the picker produced nothing usable. Credential Manager
+    // also reports the same response when the OAuth client (package/SHA-1) is
+    // misconfigured, which is logged by the native module as
+    // `GoogleSignInController`; keep the UI silent for a real dismissal.
     throw new AuthError('cancelled', 'Google sign-in was cancelled.', {
       provider: GOOGLE_PROVIDER,
     });

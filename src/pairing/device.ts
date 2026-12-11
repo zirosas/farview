@@ -149,6 +149,32 @@ export async function loadCameraCredentials(): Promise<CameraCredentials> {
   return { cameraId, secret, token, deviceId };
 }
 
+/**
+ * Read whatever camera credentials are stored, without creating any.
+ *
+ * `loadCameraCredentials` mints a camera id/secret when none exist, which is
+ * right for the camera screen but wrong for sign-out: forgetting a phone that
+ * never registered must stay a no-op.
+ */
+export async function peekCameraCredentials(): Promise<{
+  cameraId: string | null;
+  deviceId: string | null;
+  token: string | null;
+  secret: string | null;
+}> {
+  try {
+    const [cameraId, secret, token, deviceId] = await Promise.all([
+      SecureStore.getItemAsync(CAMERA_ID_KEY),
+      SecureStore.getItemAsync(CAMERA_SECRET_KEY),
+      SecureStore.getItemAsync(CAMERA_TOKEN_KEY),
+      SecureStore.getItemAsync(CAMERA_DEVICE_KEY),
+    ]);
+    return { cameraId, secret, token, deviceId };
+  } catch {
+    return { cameraId: null, deviceId: null, token: null, secret: null };
+  }
+}
+
 export async function saveCameraRegistration(input: {
   deviceId: string;
   cameraId: string;

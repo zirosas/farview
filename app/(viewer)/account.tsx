@@ -32,16 +32,20 @@ export default function AccountScreen() {
   const [busy, setBusy] = useState(false);
 
   const signOutNow = () => {
-    Alert.alert('Sign out?', 'Your cameras stay paired to your account.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        style: 'destructive',
-        onPress: () => {
-          void signOut().then(() => router.replace('/'));
+    Alert.alert(
+      'Sign out?',
+      'This phone\'s camera registration is removed from your account and it stops acting as a camera. Cameras on other phones stay paired.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign out',
+          style: 'destructive',
+          onPress: () => {
+            void signOut().then(() => router.replace('/'));
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   const confirmDelete = () => {

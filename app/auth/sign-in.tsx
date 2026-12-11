@@ -1,11 +1,11 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '../../src/auth/AuthProvider';
-import { isAuthCancellation } from '../../src/auth/auth.types';
-import { authErrorMessage } from '../../src/auth/messages';
-import { Button } from '../../src/components/Button';
+import { postSignInDestination } from '../../src/auth/landing';
+import { useGoogleSignIn } from '../../src/auth/useGoogleSignIn';
+import { GoogleSignInButton } from '../../src/components/GoogleSignInButton';
 import { Icon } from '../../src/components/Icon';
 import { Logo } from '../../src/components/Logo';
 import { Screen } from '../../src/components/Screen';
@@ -16,37 +16,27 @@ import { useTheme, radius, spacing } from '../../src/theme';
 export default function SignInScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ next?: string }>();
-  const { signInWithGoogle } = useAuth();
-  const { settings } = useSettings();
   const { colors } = useTheme();
-
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { session } = useAuth();
+  const { settings } = useSettings();
 
   const next =
     typeof params.next === 'string' && params.next.trim()
       ? params.next
       : null;
 
-  const submitGoogle = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await signInWithGoogle();
-      if (next) {
-        router.replace(next as never);
-      } else if (settings.mode === 'camera') {
-        router.replace('/camera');
-      } else {
-        router.replace('/home');
-      }
-    } catch (caught) {
-      // Closing the account picker is a normal outcome, not an error.
-      if (!isAuthCancellation(caught)) setError(authErrorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { signIn, busy, error } = useGoogleSignIn(next);
+
+  // Safety net for an already signed-in user who lands here (for example a
+  // redirect raced the sign-in state update). Only the session present at
+  // mount is considered: when sign-in runs on this screen, `useGoogleSignIn`
+  // owns navigation and avoids a second, possibly conflicting replace.
+  const signedInAtMount = React.useRef(Boolean(session));
+  const signedIn = Boolean(session);
+  useEffect(() => {
+    if (!signedInAtMount.current || !signedIn) return;
+    router.replace(postSignInDestination(settings.mode, next) as never);
+  }, [next, router, settings.mode, signedIn]);
 
   return (
     <Screen
@@ -57,8 +47,9 @@ export default function SignInScreen() {
       <View style={styles.hero}>
         <Logo size={44} />
         <Text style={[styles.lead, { color: colors.textMuted }]}>
-          Welcome back. Sign in with your Google account to see and manage your
-          cameras.
+          {next === '/camera-pair'
+            ? 'Sign in with the same Google account as your viewing phone to register this camera.'
+            : 'Welcome back. Sign in with your Google account to see and manage your cameras.'}
         </Text>
       </View>
 
@@ -71,11 +62,10 @@ export default function SignInScreen() {
         </View>
       ) : null}
 
-      <Button
-        title="Continue with Google"
-        onPress={() => void submitGoogle()}
+      <GoogleSignInButton
+        onPress={() => void signIn()}
         loading={busy}
-        disabled={busy}
+        style={styles.button}
       />
     </Screen>
   );
@@ -105,5 +95,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     fontWeight: '600',
+  },
+  button: {
+    alignSelf: 'center',
   },
 });

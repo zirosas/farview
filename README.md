@@ -87,12 +87,12 @@ for the one-time Pages setup. Google Play assets are in `docs/store/`.
 
 ### Pairing API (Worker)
 
-Viewers authenticate with their Supabase access token (`Authorization: Bearer …`). Cameras use the device token issued at first pairing (`fvd_<deviceId>.<secret>`).
+Viewers authenticate with their Supabase access token (`Authorization: Bearer …`). Camera pairing uses the same account access token, plus `x-camera-secret` before registration or `x-camera-token` after registration. Normal camera streaming uses only the device token (`fvd_<deviceId>.<secret>`). Signing out stops this phone's camera, deletes its device registration (which closes open streams) and drops the local device token, so a signed-out phone cannot keep streaming for the previous account.
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | /pairing/open | Unregistered camera opens a session (camera secret) |
-| POST | /pairing/sessions | Registered camera opens a session (device token) |
+| POST | /pairing/open | Signed-in camera opens a session (account token + camera secret) |
+| POST | /pairing/sessions | Registered camera opens a session (account + device tokens) |
 | POST | /pairing/claim | Signed-in viewer claims the session by token or code |
 | GET | /pairing/sessions/:id | Poll pairing status (camera or claiming viewer) |
 | POST | /pairing/sessions/:id/approve | Camera approves the viewer |
@@ -335,6 +335,8 @@ Notes:
 - `EXPO_PUBLIC_*` values are embedded in the JavaScript bundle and APK. The
   anon key is public by design; the service role key is not.
 - Sessions and camera device tokens live in the OS keychain (`expo-secure-store`).
+  Both Viewer and Camera run only with a signed-in session; the camera device
+  token is an additional credential, never a way to bypass sign-in.
   Non-secret settings live in AsyncStorage.
 - The signaling URL can also be changed in Viewer Settings → Connection in
   development builds. Production builds always use the baked-in URL and hide
@@ -373,11 +375,16 @@ npm run android
 
 Launch the app:
 
-- **Viewer**: create an account (or sign in) with email or Google, pick Viewer Mode, then add a
-  camera by scanning its QR code or entering the 6-digit code.
-- **Camera**: tap “Use this phone as a camera” (no account needed), show the
-  QR/code, then approve the viewer's request.
-- The chosen mode is remembered, so later launches go straight to it.
+- Sign in with Google first. Google is the only sign-in method; without a
+  session neither role is usable and screens redirect to sign-in.
+- **Viewer**: pick Viewer Mode, then add a camera by scanning its QR code or
+  entering the 6-digit code.
+- **Camera**: pick Camera Mode, show the QR/code, and approve the viewer's
+  request. Pairing never asks for Google a second time — it uses the session
+  you already have.
+- The chosen mode is remembered, so later launches go straight to it. Signing
+  out clears the saved mode and this phone's camera registration, and stops
+  both roles until you sign in again.
 
 ---
 
@@ -631,9 +638,9 @@ Common TypeScript code is cross-platform and iOS camera usage text is configured
 
 1. Deploy or start the signaling Worker and apply the Supabase migration.
 2. Configure TURN in the Worker (`TURN_URLS`, `TURN_SHARED_SECRET`); see `docs/TURN.md`.
-3. On phone B, create an account, confirm the email and sign in.
-4. On phone A, choose “Use this phone as a camera” and leave the pairing
-   screen open.
+3. On phone B, sign in with Google.
+4. On phone A, choose “Use this phone as a camera”, sign in with the same
+   Google account as phone B, and leave the pairing screen open.
 5. On phone B, add a camera by scanning phone A's QR (or entering the
    6-digit code) and approve the request on phone A.
 6. Confirm phone A shows **Use as Camera**, a camera-on / ready state and
@@ -702,6 +709,15 @@ The full matrix and pass criteria are in [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md
 - Check the camera log for `getUserMedia` or encoder errors.
 - Stop and restart the stream once to clear a stale session.
 
+### Camera registration returns “unauthorized”
+
+- The app requires the account-aware pairing Worker. If registration fails with
+  `unauthorized` while signed in, the deployed Worker is older than the app:
+  apply `supabase/migrations/20261209000100_pairing_same_account.sql`, then run
+  `cd server && npx wrangler deploy`, and reopen the app.
+- Deploying the Worker before the migration makes pairing fail the other way
+  (`pairing_open` no longer matches), so keep that order.
+
 ### Connecting but no video
 
 - Inspect PeerConnection and ICE state.
@@ -726,9 +742,12 @@ FarView uses Supabase accounts plus device-scoped camera credentials:
 
 - Viewers sign in with Supabase Auth; access tokens are short-lived and
   refreshed automatically. Sessions live in the OS keychain.
-- Camera phones never sign in. They receive a device token at first pairing
+- Camera phones must also be signed in with the same Google account as their
+  Viewer — the session is required for startup and reconnection, not just
+  registration. They receive a device token at first pairing
   (`fvd_<deviceId>.<secret>`); only the SHA-256 hash of the secret is stored
-  server-side. Removing the camera invalidates it immediately.
+  server-side. Signing out stops the camera, deletes its registration and drops
+  the local token; removing the camera invalidates it immediately.
 - Pairing codes are single-use, expire after 5 minutes, are rate-limited and
   are stored only as HMAC hashes. Camera sessions require approval on the
   camera phone.
@@ -762,3 +781,27 @@ FarView uses Supabase accounts plus device-scoped camera credentials:
 - Physical two-phone Wi-Fi/4G validation has not been completed.
 
 See [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) for the remaining device tests.
+
+### Camera registration account check
+
+Both phones must sign in to the same Google account when pairing. The Worker
+binds the code to the camera's verified account ID; the database rejects claims
+from any other account. Camera approval also requires its local secret or saved
+device credential. The approval screen identifies the account receiving access.
+Once registered, normal camera startup and reconnection still require a
+signed-in session and use the saved device token as the camera credential.
+Signing out on either phone ends that phone's role: the camera stops, its
+registration is deleted, and the local token is cleared. To transfer a camera,
+sign out on the camera phone (or remove it from the account), then sign in and
+pair again with the new account. Family invitations are not part of this flow.
+
+Rollout order: apply `supabase/migrations/20261209000100_pairing_same_account.sql`,
+then deploy the Worker and updated app. Old pending codes are cancelled. Existing
+camera credentials keep working for streaming; re-pairing needs account sign-in.
+Database regression checks are in `server/test/sql/pairing-same-account.sql`; run
+them after both migrations against a disposable Supabase database with
+`psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f server/test/sql/pairing-same-account.sql`.
+
+Legacy camera ownership is recovered from its first completed pairing where
+available. Cameras without an identifiable owner must be removed and registered
+again. Older apps cannot create or approve new pairing sessions after this rollout.

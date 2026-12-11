@@ -45,7 +45,7 @@ export { PairingRegistry } from './pairing';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-headers':
-    'authorization, content-type, x-camera-secret, x-device-platform',
+    'authorization, content-type, x-camera-secret, x-camera-token, x-device-platform',
   'access-control-allow-methods': 'GET, POST, PATCH, DELETE, OPTIONS',
 };
 

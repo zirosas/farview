@@ -129,6 +129,8 @@ function makeGoogleSdkMock(overrides = {}) {
     },
     isSuccessResponse: (response) =>
       response?.type === 'success' && response?.data != null,
+    isNoSavedCredentialFoundResponse: (response) =>
+      response?.type === 'noSavedCredentialFound',
     isErrorWithCode: (error) => Boolean(error && typeof error.code === 'string'),
     statusCodes,
   };
@@ -222,6 +224,24 @@ test('google provider normalizes user cancellation', async () => {
   });
 });
 
+test('google provider surfaces a missing account instead of a silent cancel', async () => {
+  const sdk = makeGoogleSdkMock({
+    response: { type: 'noSavedCredentialFound', data: null },
+  });
+  const provider = loadGoogleProvider({
+    webClientId: 'web-id.apps.googleusercontent.com',
+    noncePair: NONCE_PAIR,
+    googleSdk: sdk,
+  });
+
+  await assert.rejects(provider.requestGoogleCredentials(), (error) => {
+    assert.ok(error instanceof authTypes.AuthError);
+    assert.equal(error.code, 'no-credentials');
+    assert.match(error.message, /SHA-1/);
+    return true;
+  });
+});
+
 test('google provider rejects a missing ID token', async () => {
   const sdk = makeGoogleSdkMock({
     response: { type: 'success', data: { idToken: '' } },
@@ -310,8 +330,8 @@ test('google provider reports missing web client configuration', async () => {
 
 // --- auth.service ----------------------------------------------------------
 
-function makeSupabaseMock(result = { error: null }) {
-  const calls = { signInWithIdToken: [], signOut: 0 };
+function makeSupabaseMock(result = { error: null, data: { session: { access_token: 'access-token' } } }) {
+  const calls = { signInWithIdToken: [], signOut: 0, signOutScopes: [] };
   return {
     calls,
     supabase: {
@@ -320,7 +340,8 @@ function makeSupabaseMock(result = { error: null }) {
           calls.signInWithIdToken.push(params);
           return result;
         },
-        signOut: async () => {
+        signOut: async (options) => {
+          calls.signOutScopes.push(options.scope);
           calls.signOut += 1;
         },
       },
@@ -353,7 +374,9 @@ test('service exchanges the Google ID token with Supabase using the raw nonce', 
     supabaseClient: supabase,
   });
 
-  await service.signInWithProvider('google');
+  const session = await service.signInWithProvider('google');
+
+  assert.equal(session.access_token, 'access-token');
 
   assert.deepEqual(
     JSON.parse(JSON.stringify(calls.signInWithIdToken)),
@@ -433,4 +456,11 @@ test('service sign-out works without a configured Supabase client', async () => 
     supabaseClient: null,
   });
   await service.signOutFromAllProviders();
+});
+
+test('camera account switching signs out only this phone, preserving the viewer session', async () => {
+  const { calls, supabase } = makeSupabaseMock();
+  const service = loadService({ googleCredentials: null, supabaseClient: supabase });
+  await service.signOutFromAllProviders('local');
+  assert.deepEqual(calls.signOutScopes, ['local']);
 });
